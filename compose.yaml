@@ -1,0 +1,12 @@
+services:
+  trainlog:
+    build: .
+    ports:
+      - "127.0.0.1:${TRAINLOG_PORT:-8764}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

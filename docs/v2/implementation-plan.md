@@ -1,0 +1,169 @@
+# TrainLog V2 phased implementation plan
+
+[Architecture and decision register](architecture.md) · [Feasibility checks](feasibility.md) · [V1 operating guide](../../README.md)
+
+**Scope** · Eight delivery phases, then two deferred capabilities. All implementation tasks are open. This plan specifies the work needed to replace V1 incrementally. The public API review is preliminary evidence only.
+
+**Release criterion** · A second browser with no TrainLog data can restore the same athlete's saved environment from the provider. A stale browser cannot silently undo unrelated changes. Calculated results remain explainable and portable across pages. V1 stays available until its replacement passes the relevant checks.
+
+## Delivery sequence
+
+| Phase | Deliverable | Prerequisite | Evidence for completion |
+|---|---|---|---|
+| P1 | Build, architecture boundaries and feasibility prototypes | Current V1 baseline | Hosted smoke test, architecture checks and explicit gate reports |
+| P2 | Authenticated data access, configuration and sync | P1 foundation, Gate A per target, Gate B for shared writes | Two independent sessions, interrupted resync, fresh-device restore |
+| P3 | Domain and metric engine | P1 contracts, P2 fixtures | Reference calculations, quality rules and regression suite |
+| P4 | Responsive shell and shared UI | P1 foundation and P2 query contracts | Navigable desktop and phone, keyboard and visual baselines |
+| P5 | Overview, Activities, Season and Fitness | P2–P4 | Reconciled results, filters, charts and activity drill-downs |
+| P6 | Insights and guidance | P3–P5 | Reproducible evidence, controlled uncertainty and no unsafe progression |
+| P7 | Planning, seasons, goals and shared writes | P2–P4, P6 for adaptive changes, Gate B for notes | Independent read-back and cross-device convergence |
+| P8 | Upgrade, packaging and production cutover | Completed applicable checks for P1–P7 | Verified releases, fresh install, upgrade, rollback and acceptance |
+| F1, F2 | Structured workouts and optional AI | Separate approval after core workflows stabilize | Independent scope and release reviews |
+
+P3 and P4 can start against synthetic contracts while P2 is underway. P7 read-only work can start before P6. Block only the operations affected by an unresolved gate. Record a blocked target explicitly. Do not mark the complete distribution ready while direct HTML remains unverified.
+
+## P1 · Foundation and feasibility
+
+**Outcome** · A deployable vertical slice renders a synthetic training week without modifying V1, and the two highest-risk integration assumptions have reproducible tests.
+
+- [ ] **P1.1 Inventory V1.** Capture routes, themes, filters, active period, screenshots at desktop and phone widths, saved settings, API operations, protected records, CSV layouts and disconnect behavior. Run the existing [test commands](../../README.md#browser-checks) against synthetic fixtures. Record existing failures separately.
+- [ ] **P1.2 Isolate the new application.** Start under a proposed `v2/` directory with a strict TypeScript configuration, React, Vite, one locked package manager, lint, formatting and repeatable build commands. Leave root V1 files runnable. Separate browser origins for preview where feasible. Isolate storage names, service-worker scope and OAuth registration from production.
+- [ ] **P1.3 Define dependency rules.** Create the modules below as needed for the slice. Add import restrictions, dependency-cycle checks and tests that deliberately exercise forbidden boundaries. Establish feature flags with all unfinished network features off.
+- [ ] **P1.4 Run [Gate A](feasibility.md#gate-a-standalone-html-and-oauth).** Establish a registered HTTPS control, then test Docker, Pages and direct HTML individually. Produce sanitized evidence for callback, authorization, read and logout. Resolve or record each blocked target.
+- [ ] **P1.5 Run [Gate B](feasibility.md#gate-b-shared-configuration).** Confirm visibility, ownership, permissions and permitted use. Try the proposed note in isolated test profiles, including a forced concurrent update. Report safe operations, limitations and verified cleanup. Do not use a real training calendar as a disposable fixture.
+- [ ] **P1.6 Establish CI.** Run type, boundary, lint, unit, fixture contract and production-build checks. Serve the production output under a nested path. Open a deep link and reload. Ensure tests fail on unexpected external requests or personal fixture content.
+
+| Proposed V2 location | Responsibility | Forbidden dependency |
+|---|---|---|
+| `src/domain/` | Typed observations, periods, metrics, training rules and plan validation | React, network, DOM, persistence |
+| `src/application/` | Queries, use cases, proposal lifecycle and provider interfaces | Concrete provider payloads or component code |
+| `src/infrastructure/` | Provider adapters, OAuth, storage, tab coordination and synchronization | Feature rendering |
+| `src/features/` | Routed views and feature interactions | Direct API, credentials and database access |
+| `src/ui/` | Accessible shared controls, tokens, chart rendering and formatters | Business decisions or provider calls |
+| `src/app/` | Composition, router, flags, error handling and lifecycle | Duplicate training calculations |
+| `tests/` | Shared synthetic fixtures, contract, integration, browser and visual suites | Private profiles and production credentials |
+
+**Exit review** · Run the slice from a clean checkout. Record the two gate verdicts and unresolved questions. A blocked prototype stays out of normal builds. V1 remains unchanged.
+
+## P2 · Provider, identity, synchronization and recovery
+
+**Outcome** · One authenticated athlete can query consistent data from any feature, with explicit freshness and no dependency on another device.
+
+- [ ] **P2.1 Define the adapters.** Map currently used reads and writes in [intervals.js](../../intervals.js) to identity, sport settings, activities, streams, curves, wellness, events and settings capabilities. Define typed results for missing data, partial ranges, permission failures, rate limits, offline state and malformed records. Validate responses and isolate provider names in adapters.
+- [ ] **P2.2 Implement OAuth.** Replace the V1 key path with registered public-client sign-in. Offer the three permission profiles. Request only relevant reads, calendar writes for approved calendar changes and future library writes only when needed. Validate returned scopes on each connection. Document privacy, permissions, retention and disconnect with contact information.
+- [ ] **P2.3 Enforce session boundaries.** Create stable athlete partitions and an in-memory implementation for unchecked Remember this device. Review persistent token exposure before enabling device consent. Keep a restrictive network policy and exclude authenticated responses from shell caches. Cancel pending work on logout and test that delayed responses cannot restore a previous athlete's records.
+- [ ] **P2.4 Implement storage.** Create Dexie tables for dated summaries, details, wellness, events, settings snapshots, range coverage, stream and curve caches, derived values and checkpoints. Include provider, athlete and resource in keys. Write records, authoritative deletions, coverage and progress atomically. Use a disposable new V2 cache instead of importing V1 keys or unverified data.
+- [ ] **P2.5 Schedule reads.** Prioritize the visible range and latest 90 days. Continue progressively by date, reuse verified coverage and fetch expensive detail on demand. Check on open, return, reconnect, manual refresh and configured polling. Coalesce requests, honor provider throttling, back off transient failures and cancel obsolete work.
+- [ ] **P2.6 Reconcile changes.** Compare historical indexes, revalidate old dates when metadata is inconclusive, and handle moved, edited and deleted rides. Invalidate affected streams, curves, rolling metrics and period totals. Verify additions and removals across a pause at a year boundary.
+- [ ] **P2.7 Coordinate tabs and quotas.** Elect a synchronization owner with failover. Do not share session-only credentials through persistent storage. Implement cache profiles, storage counts, byte estimates, pause, resume, Sync all, Resync all and selective eviction. Refresh other tabs only after a successful commit.
+- [ ] **P2.8 Implement the shared write path.** Read native settings and the approved configuration format. Use field-level patches with fresh reads and preserved unknown data. Require compatible schema, authorization and read-back. Handle uncertain results explicitly. Reuse this pathway for planning. Keep configuration writes disabled pending Gate B.
+- [ ] **P2.9 Prove recovery.** Run two isolated browser profiles against a common simulated provider. Change settings on one, change unrelated fields on the other, refresh and rebuild from an empty third profile. Repeat with connectivity loss, permission reduction, revocation and account switching.
+
+**Exit review** · No persistent personal data in session mode. No duplicate synchronization per remembered account. Unknown data cannot erase existing records. An API outage leaves the last valid view usable. Checkpoint resume and cache deletion preserve remote data.
+
+## P3 · Domain and calculation engine
+
+**Outcome** · One set of typed rules feeds cards, charts, exports, planning checks and future AI evidence.
+
+- [ ] **P3.1 Model foundational types.** Distinguish instants, local dates, ranges, durations, physical units, source IDs, sport and discipline. Centralize conversions at the adapter and display boundaries. Test daylight-saving changes, year boundaries, 53-week years, biweekly pairing and non-Monday week starts.
+- [ ] **P3.2 Register sports.** Implement Cycling and Running capabilities, road, gravel and virtual distinctions, and generic unsupported activities. Include all contributing sports in systemic load. Separate display labels from classification and matching.
+- [ ] **P3.3 Define source identity.** Map provider and external ID to logical activity identity. Use fixtures to test potential duplicates, user-confirmed links, ignored measurements and source selection. Avoid a durable link UI until the provider can reconstruct those decisions.
+- [ ] **P3.4 Extract metrics.** Move aggregation out of [app.js](../../app.js), [fitness.js](../../fitness.js) and [insights.js](../../insights.js). Port pure rules from [analysis.js](../../analysis.js) behind the shared metric contract. Define handling of zero, missing, invalid, excluded and partial values per metric.
+- [ ] **P3.5 Preserve meaning.** Retain native zones, avoid double counting overlapping sweet spot time and distinguish observed from estimated values. Compute coverage from eligible measurements. Separate actual historical thresholds from current-threshold experiments. Invalidate results by method and input version.
+- [ ] **P3.6 Implement planning math.** Keep configured native weeks intact. Calculate targeted-date attainment separately from period totals. Split cross-boundary estimates explicitly, prefer dated allocations where available and ensure allocation rounding preserves totals.
+
+**Exit review** · All numerical examples in the [acceptance suite](#acceptance-suite) pass. Reviewed differences from V1 have a source, expected result and regression test. Domain tests run without a browser, network or credentials.
+
+## P4 · Navigation, presentation and accessibility
+
+**Outcome** · Responsive, independently navigable PC and phone sessions share preferences.
+
+- [ ] **P4.1 Build the shell.** Add typed hash routes, deep links, route validation, back navigation and sport selection. Implement grouped desktop navigation and mobile bottom navigation with More. Retain Activities before Fitness and keep Planning list-based.
+- [ ] **P4.2 Port the design language.** Preserve Alpine, Ocean, Iris and Ember with system, light and dark modes. Build accessible controls, dialogs, info buttons, tables, segmented selectors and empty, partial, permission and error states. Test keyboard operation, touch, focus restoration, contrast and reduced motion.
+- [ ] **P4.3 Evaluate charts.** Compare one representative trend, comparison and dense activity timeline against current SVG behavior. Measure load cost, hidden-tab redraws, mobile touch interaction and accessible alternatives. Record the chart-library decision and keep specialist SVG where warranted.
+- [ ] **P4.4 Implement Settings.** Expose consent, scopes, account actions, enabled sports, units, week start, weekly/biweekly/monthly period, default 42-day comparison, themes, widget order, refresh and device cache controls. Explain which settings are shared, temporary or device-specific.
+- [ ] **P4.5 Report status.** Put last successful refresh on the header control, including keyboard and touch access. Notify briefly after changes. Show persistent context for stale data, partial coverage and failed writes. Provide an inspectable sanitized diagnostic export. Keep optional external integrations off until consent.
+
+**Exit review** · Exercise keyboard-only and narrow-screen workflows, reload shared links and confirm different pages remain open across devices. A settings update must not reset the other device's active period.
+
+## P5 · Migrate the core dashboard
+
+**Outcome** · Each existing read workflow has a verified V2 route before its V1 equivalent is retired.
+
+- [ ] **P5.1 Activities.** Port search, stable sorting, filters, activity charts, CSV, quick view and full detail. Preserve dates, missing values, units and return position. Load detailed streams only when requested. Test generic sports and invalid chart payloads.
+- [ ] **P5.2 Overview.** Combine daily status with selected-period cards, current-period navigation, configurable widgets, trend, linked activity rows and a short Insights summary. Keep guidance pending until P6 qualifies it.
+- [ ] **P5.3 Season.** Use native season boundaries, including adjacent and partial seasons, with calendar-year fallback on unavailable markers. Keep weekly/monthly Trend and matching totals table, Types, Comparison and visibly distinct series. Verify all date and unit conversions against the engine.
+- [ ] **P5.4 Fitness.** Preserve provider fitness, fatigue and form, selectable ranges and form zones. Show all sports, explain load contributors and open activity details from chart points. Distinguish missing wellness from rest. Ensure changed historical activity data refreshes affected points.
+- [ ] **P5.5 Compare views.** Run identical recorded synthetic scenarios through both versions. Reconcile totals, CSV order, chart points and tooltips across sports and themes. Record intended corrections separately from regressions.
+
+**Exit review** · A new activity updates all visible affected views once. An unchanged refresh produces no new-data toast. Navigation, selected sort, date and open activity survive. Enable routes individually behind flags.
+
+## P6 · Insights and training guidance
+
+**Outcome** · Athletes can see what changed, inspect the evidence and understand when there is too little evidence for guidance.
+
+- [ ] **P6.1 Rebuild performance comparisons.** Use one reference selection for chart and table. Preserve cycling efforts from 1 second through 60 minutes, running distance benchmarks, configurable trailing window, previous period, YTD and all time. Show achieved dates and activity links on both sides. Label current and prior date bounds precisely.
+- [ ] **P6.2 Qualify endurance methods.** Specify inputs, exclusions, minimum coverage and reference cohorts for efficiency, drift, durability and repeatable benchmarks. Test structured discipline, equipment, indoor status, duration, route context and missing context. Show comparable count, sample exclusions and explanation.
+- [ ] **P6.3 Add zone models.** Keep independent power, heart rate and pace views with native and supported grouped zones. Test thresholds, partial sensors, selectable distributions and absent targets. Explain deviations without inferring intensity from missing data.
+- [ ] **P6.4 Qualify recommendations.** Specify time windows, freshness, method versions and minimum evidence for daily readiness, weekly ranges and longer progression. Use individual history and latest applicable wellness. Include unselected sport load. Hold progression on missing critical inputs or incomplete periods. Show reasons and uncertainty.
+- [ ] **P6.5 Close the evidence loop.** Link Overview summaries to the exact Insights context. Each claim opens the underlying inputs. Verify the optional multidimensional view against the classic metrics and rerun history after a method change.
+
+**Exit review** · Review synthetic high-fatigue, missing-calendar, sensor-failure, sparse history, taper and multi-sport scenarios. A failed data refresh leaves navigation working. No advice writes to the calendar.
+
+## P7 · Planning, seasons, goals and verified writes
+
+**Outcome** · Accepted plans survive recovery on another device. All changes remain inspectable and attributable to an explicit athlete action.
+
+- [ ] **P7.1 Restore the calendar model.** Port [plan.js](../../plan.js), [planning.js](../../planning.js) and [seasons.js](../../seasons.js) through the provider interface. Read native season markers, weekly per-sport targets, priorities, workouts, availability, optional phases and compatible V1 annotations. Protect linked plans, shared records and unrelated notes.
+- [ ] **P7.2 Implement proposals.** Stage additions, edits and removals in memory. Preview affected dates and fields, side effects, infeasible constraints and totals. Require explicit selection and approval. Revalidate each approved patch against live data and independently verify each result. Show partial and uncertain outcomes without replaying successful actions.
+- [ ] **P7.3 Add goals.** Once Gate B passes, implement separate versioned goal notes with priority, sport, objective, baseline, unit, optional deadline and event link where relevant. Recover after a clean sign-in. Distinguish a missing goal from unreadable calendar data.
+- [ ] **P7.4 Add periodization.** Support custom and predefined phases, optional build/recovery patterns, daily exceptions, sport and time limits. Offer even, progressive, recovery-weighted and manual allocations. Preview weekly distributions and reconcile estimates at boundaries.
+- [ ] **P7.5 Review adherence.** Compare scheduled and completed volume, intensity and recovery using measured coverage. Propose revisions through the same review path. Leave unmeasured steps unavailable pending F1.
+- [ ] **P7.6 Exercise concurrency.** Open two plans on independent devices. Save unrelated fields, then the same field, then simulate deletion, protected entries, a lost response and an interrupted batch. Check actual remote outcomes, recovery and read-only fallbacks.
+
+**Exit review** · Verify no mutation before approval, no unintended event creation and no unrelated edits lost. Rebuild on a fresh browser, confirm agreement with the source calendar and preserve operation without phases or goals.
+
+## P8 · Release, migration and rollback
+
+**Outcome** · Reproducible, independently verified distribution and a controlled transition to V2.
+
+- [ ] **P8.1 Package releases.** Emit versioned static assets, changelog, version display, stable and preview Pages builds, Docker image and standalone archive. Update [Dockerfile](../../Dockerfile), [.dockerignore](../../.dockerignore), [nginx.conf](../../nginx.conf) and [Compose](../../compose.yaml) to serve the tested output when ready. Include no training data, development fixtures or secrets.
+- [ ] **P8.2 Coordinate upgrades.** Replace immediate service-worker takeover with a version-consistent staged update. Protect active edits, sync and pending writes across tabs. Update the shell independently of user data. Exercise offline reload, reconnection, partial asset failure and a previous release still open on a phone.
+- [ ] **P8.3 Rehearse migration.** Start V2 with fresh OAuth and a new cache. Read compatible V1 calendar records in place. Offer a reviewed transfer of recognizable non-sensitive V1 preferences if present on the same origin. Never import credentials or upload settings silently. Leave the existing app available for comparison. Document explicit removal of legacy keys and old data after acceptance.
+- [ ] **P8.4 Operate preview.** Run the quality checks below with synthetic accounts. Review a representative long history on desktop and a constrained phone. Record initial dashboard latency, request counts, memory, storage, full resync timing and incremental redraws against the baseline. Investigate regressions before promotion.
+- [ ] **P8.5 Cut over.** Sign off individual routes and supported targets. Prevent parallel V1 and V2 edits during transition. Verify release version, clean sign-in, read-only mode, saved settings restoration and independent phone access. Record open limitations in release notes.
+- [ ] **P8.6 Rehearse rollback.** Disable affected functionality, stop new writes, reconcile uncertain saves and deploy the last compatible static release. Refuse incompatible schema writes. Rebuild affected cache tables only. Do not roll back real athlete calendar changes by restoring browser state. Use V1 only where its access and data formats remain appropriate.
+
+**Exit review** · Require successful type, lint, dependency-boundary, security and dependency checks, unit, contract, integration, component, browser and visual tests, accessibility review, upgrade and rollback rehearsal, production build smoke tests and manual acceptance per target. Document any blocked distribution without silently reducing Q32.
+
+## Acceptance suite
+
+The following synthetic fixtures are minimum regression examples. They supplement the existing [V1 tests](../../tests/) and the [gate-specific test matrix](feasibility.md).
+
+| Case | Expected result | Phase |
+|---|---|---|
+| A remembered PC and a new phone use different pages | Shared settings converge after refresh. Active URLs stay independent. A third fresh profile recovers the same saved data. | P2, P4 |
+| A session-only athlete signs out while reads are pending | No personal data survives. Late responses cannot populate another athlete's cache. | P2 |
+| A ride moves from December to January during paused resync | One logical update, no double count or false deletion. A failed range cannot be interpreted as empty. | P2 |
+| Two tabs overlap, then their sync owner closes | A single successor resumes from the committed checkpoint. Explicit pause is respected. | P2 |
+| Outage, quota exhaustion and permission removal | Distinct recoverable states. Eviction removes disposable detail first. Revoked resources stop refreshing. | P2 |
+| Four rides total eight hours, three hours with power | Show 37.5% power coverage. Power-zone percentages refer to measured time only. No unsupported period verdict. | P3, P6 |
+| 79 min 48 s easy out of 100 min with an 80% target | Display 79.8% and a 12-second gap against the fixed measured duration. No rounded success. | P3, P6 |
+| Native Z1–Z7 plus overlapping sweet spot time | Preserve seven zones. Exclude overlapping time from the total. Require actual thresholds for physiological regrouping. | P3, P6 |
+| Cycling, running and a strength session with known load | Sport-specific totals remain filtered. Overall load and readiness include the strength session exactly once. | P3, P5 |
+| Rename an activity or change an FTP threshold | The title alone never changes benchmark eligibility. Historical thresholds remain the default. | P3, P6 |
+| A targeted week records 200 of 300, then 150 in an untargeted week | Show 66.7% attainment, one of two weeks targeted, and 350 total. | P3, P7 |
+| A 350-point week has two days in a selected month | Keep the 350 weekly target. An even 100-point monthly allocation is labelled estimated. | P3, P7 |
+| A save succeeds remotely but the response is lost | Read before retry. A confirmed match completes once. Ambiguity blocks automatic replay. | P7 |
+| An older phone reads a newer configuration | Unknown compatible fields survive. Incompatible writes are disabled with an upgrade explanation. | P8 |
+| An update arrives during a plan preview | The draft survives until the athlete finishes or discards it. No mixed application assets. | P8 |
+
+## Deferred delivery
+
+**F1 · Structured workouts (Q51–Q55).** After P7, model ordered steps, repetitions, warm-up, recovery and cooldown. Validate provider library permissions, template ownership and round trips. Link planned and completed activities, match steps to streams and qualify coverage before presenting execution and adherence. Require an approved preview and verified persistence for every scheduling change.
+
+**F2 · AI interpretation (Q43, Q55, Q76–Q79).** After deterministic evidence and the proposal workflow stabilize, evaluate local and delegated browser-compatible providers. Review data rights and disclosure, minimize fields per task and keep conversations temporary. Test denied permissions, untrusted output, unauthorized fields, wrong sport and attempted direct writes. No model can bypass validation, preview or athlete approval. No provider, API subscription or AI implementation is part of P1–P8.
+
+## Definition of done for each change
+
+Identify the decision IDs and phase, check the owning module and remote storage path, add a failing regression case where appropriate, verify success and degraded behavior, and update the documentation. Attach reproducible results rather than personal data. Mark a task complete only after its evidence exists. Record the safe disable or rollback path for deployed changes.

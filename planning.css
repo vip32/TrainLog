@@ -1,0 +1,98 @@
+/* Six main destinations share the existing header. */
+@media(min-width:1051px){.top{gap:clamp(16px,calc(15vw - 143px),46px)}.top nav{gap:clamp(12px,calc(9vw - 83px),30px)}}
+@media(max-width:400px){.top nav a{font-size:clamp(10px,2.85vw,12px);padding-inline:0}}
+.planningPage #yearControl{display:none}
+#yearControl #year{width:107px;text-overflow:ellipsis}
+#yearControl #year.nativeScope{width:158px}
+#peerYear{max-width:min(225px,65vw);text-overflow:ellipsis}
+.seasonValue span,.hero h1,.hero .kicker,.seasonEntry,.seasonDesc,#seasonManager summary{overflow-wrap:anywhere}
+.seasonValue b{white-space:nowrap}
+#comparison .month .tooltip{white-space:normal;width:max-content;max-width:min(260px,75vw);overflow-wrap:anywhere}
+#seasonManager .between{gap:12px;flex-wrap:wrap}
+#seasonManager summary{cursor:pointer;font-weight:600;margin-top:16px;font-size:14px}
+#seasonManager summary span{color:var(--accent);margin-left:10px}
+#addSeason{padding:9px 14px;font-size:13px}
+.seasonEntries{margin-top:14px;max-height:420px;overflow:auto}
+.seasonEntry{padding:14px 5px 14px 0;border-top:1px solid var(--line);font-size:14px}
+.seasonEntry>div:first-child{min-width:0;flex:1 1 190px}
+.seasonDesc{font-size:13px;white-space:pre-wrap;margin:6px 0;color:var(--sub)}
+#seasonDescription{display:block;width:100%;margin-top:6px;padding:10px;font:inherit;font-weight:400;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;resize:vertical}
+#removeSeason{margin-right:auto;color:var(--warm)}
+@media(max-width:1220px){#yearControl #year.nativeScope{width:116px}}
+@media(max-width:740px){#yearControl #year,#yearControl #year.nativeScope{width:82px}}
+@media(max-width:430px){#yearControl #year,#yearControl #year.nativeScope{width:63px}#yearControl .start{display:none}#yearControl #year{padding-left:6px}}
+.planningPage .hero .actions{flex-wrap:wrap}
+#planAnchor{width:auto;min-width:0}
+.planHint{color:var(--sub);font-size:13px;font-weight:400;margin:5px 0 0;line-height:1.55}
+.emptyPhases{margin:18px 0 5px}
+#phases .between,.planTable .between,.planChange .between{gap:10px;flex-wrap:wrap}
+#addPhase,.planButtons button{min-height:38px;gap:8px;padding:8px 14px;font-size:13px}
+.phaseList{margin-top:16px}
+.phaseItem{display:grid;grid-template-columns: minmax(210px,1fr) 2fr auto;gap:20px;align-items:center;padding:15px 0;border-top:1px solid var(--line)}
+.phaseItem:last-child{padding-bottom:0}
+.planDefaults{font-size:13px;font-variant-numeric:tabular-nums}
+.planTag,.thisWeek{display:inline-block;font-size:12px;padding:4px 10px;border-radius:8px;line-height:1.4;font-weight:650;color:var(--accent);background:color-mix(in srgb,currentColor 11%,var(--surface));white-space:normal;overflow-wrap:anywhere;max-width:210px}
+.thisWeek{margin-left:7px;padding:1px 5px;font-size:11px}
+.planTag.rest{color:var(--blue)}
+.planTag.effort{color:var(--violet)}
+.planGroup{margin-top:22px;border-top:1px solid var(--line);padding-top:18px}
+.planGroup h3{margin:0;font-size:17px}
+.planGroup strong{color:var(--accent);font-variant-numeric:tabular-nums}
+.planGroup .between{margin-bottom:14px}
+.planTable td:last-child{width:128px}
+.planTable tr{cursor:default}
+.planNow{background:var(--soft)}
+.planTools,.planLoad,.planButtons,.planContext,.applyLine{display:flex;align-items:center;gap:10px}
+.planTools,.planLoad,.planButtons{justify-content:flex-end}
+.planTools .textlink{min-height:36px}
+.planLoad span{width:clamp(42px,6vw,82px);height:6px;border-radius:4px;background:var(--muteline);overflow:hidden}
+.planLoad i{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+dialog:has(#planForm,.planPreview){width:min(560px,94vw);max-height:92dvh;overflow-y:auto}
+#planForm,.planPreview{display:grid;gap:13px;margin-top:12px;font-size:13px}
+.planContext,#planNotice{color:var(--accent);font-weight:600}
+#planNotice{padding:14px 20px;background:var(--soft);border:1px solid var(--line);border-radius:12px}
+#planForm h3{margin:6px 0 0;font-size:15px}
+.planFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.planFields.goals{grid-template-columns:repeat(4,minmax(0,1fr))}
+#planForm label{font-weight:600;min-width:0}
+#planForm input:not([type=checkbox]){width:100%;min-width:0;display:block;margin-top:6px;padding:7px 9px}
+#planForm input[readonly]{color:var(--sub)}
+.applyLine input{width:17px;height:17px;accent-color:var(--accent);margin:0}
+#planForm .planHint,.planPreview .planHint{margin:0;color:var(--sub);font-size:12.5px}
+#planError:empty,#planProgress:empty{display:none}
+#planError,#planFailure{color:#bc3636}
+[data-theme=dark] :is(#planError,#planFailure){color:#ff9999}
+.planButtons{border-top:1px solid var(--line);padding-top:16px;margin-top:3px}
+.planChanges{max-height:45dvh;overflow:auto;background:var(--soft);border-radius:12px}
+.planChange{padding:13px 15px;overflow-wrap:anywhere}
+.planChange+.planChange{border-top:1px solid var(--line)}
+.planChange .between{margin-bottom:5px;row-gap:2px}
+.planChange .between span{color:var(--sub);font-size:12px}
+@media(max-width:850px){
+ .planTable table,.planTable tbody{display:block}
+ .planTable thead{display:none}
+ .planTable tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:center;gap:13px 6px;padding:14px 8px;border-top:1px solid var(--line)}
+ .planTable tbody td{height:auto;text-align:left;border:0;padding:0;white-space:normal;overflow-wrap:anywhere}
+ .planTable td:first-child,.planTable td:nth-child(6){grid-column:span 2}
+ .planTable td:nth-child(2){text-align:right}
+ .planTable td:last-child{width:auto;justify-self:end}
+ .planTable td[data-label]::before{content:attr(data-label);font-size:11px;color:var(--sub);display:block;margin-bottom:3px}
+ .planLoad{justify-content:flex-start}.planLoad span{display:none}
+ .planTools{gap:4px;white-space:nowrap}
+ .phaseItem{grid-template-columns:1fr auto;gap:7px}
+ .planDefaults{grid-area:2/1/3/-1}
+}
+@media(max-width:540px){
+ .planFields.goals{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .planFields{gap:9px}
+ .planButtons button,#addPhase{padding:8px 10px;font-size:12px}
+ .planButtons{gap:7px}
+ #planForm input:not([type=checkbox]){padding-inline:5px}
+ .planHint,#planHelp{font-size:12px}
+ .planTable tbody tr{padding-inline:4px}
+}
+@media(max-width:355px){
+ .planFields:not(.goals){grid-template-columns:1fr}
+ .planButtons svg,#addPhase svg{display:none}
+ .planningPage .hero .actions{max-width:100%}
+}

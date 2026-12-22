@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; manifest-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src https://intervals.icu; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>TrainLog · Training overview</title>
+<meta name="theme-color" content="#087861">
+<meta name="description" content="Track cycling and running, compare seasons, and review training load.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TrainLog">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<script defer src="pwa.js"></script>
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="insights.css">
+<link rel="stylesheet" href="planning.css">
+<script defer src="sync.js"></script><script defer src="history.js"></script><script defer src="intervals.js"></script><script defer src="fitness.js"></script>
+<script defer src="analysis.js"></script><script defer src="insights.js"></script>
+<script defer src="plan.js"></script><script defer src="seasons.js"></script><script defer src="planning.js"></script><script defer src="app.js"></script>
+</head>
+<body><header><div class="wrap top">
+<a class="brand" href="#weekly" aria-label="TrainLog overview"><svg width="40" height="32" viewBox="0 0 42 32" fill="none" aria-hidden="true"><path d="M1 27 15 4h7L8 27zm12 0L27 4h3l12 23H24l3.5-6h5L28 13l-8 14z" fill="#087861"/></svg>TrainLog</a>
+<nav><a href="#weekly">Overview</a><a href="#season">Season</a><a href="#rides">Activities</a><a href="#fitness">Fitness</a><a href="#insights">Insights</a><a href="#planning">Planning</a></nav>
+<div class="account"><div class="choose" id="sportControl"></div><div class="choose" id="yearControl"></div><button id="theme" class="icon" aria-label="Dark mode"></button><button id="refresh" title="Refresh data" aria-label="Refresh data"></button><a id="profile" href="#profile" title="Profile and settings" aria-label="Profile and settings">V</a></div></div></header>
+<noscript>Enable JavaScript to use TrainLog.</noscript>
+<main class="wrap"><div id="syncWarning" class="error" role="status" hidden>Local storage failed. Data may be out of date. Check browser storage or clear site data.</div><div id="offlineBanner" role="status" hidden>Offline · Live updates and calendar changes need a connection.</div><div id="status" role="status" aria-live="polite"></div><div id="view"></div></main>
+<footer class="wrap"><span id="source"></span><button id="info">About the data</button></footer>
+<div id="refreshNotice" role="status" aria-live="polite" aria-atomic="true"></div>
+<dialog id="dialog" aria-labelledby="modalName"></dialog></body></html>

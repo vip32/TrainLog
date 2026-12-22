@@ -1,0 +1,30 @@
+# Local credentials and environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local training data and exports
+*.fit
+*.tcx
+*.gpx
+*.csv
+*.fit.gz
+*.tcx.gz
+*.gpx.gz
+*.sqlite*
+*.db
+
+# Generated files, test output and machine-specific state
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+.playwright-mcp/
+*.log
+.DS_Store
+Thumbs.db

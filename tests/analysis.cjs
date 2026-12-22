@@ -1,0 +1,81 @@
+const assert=require('node:assert/strict');
+const R=require('../analysis.js');
+const z=R.zones([{hr:[3600,15960,4080,2160,600]},{}],'hr');
+assert.equal(Math.round(z.share),74);
+assert.equal(z.count,1);
+assert.equal(z.seconds,26400);
+assert.equal(R.zones([{}],'power').share,null);
+assert.deepEqual(R.zones([{power:[{id:'Z1',secs:15},{id:'Z2',secs:20},{id:'SS',secs:15},{id:'Z6',secs:8}]}],'power').bins,[15,20,0,0,8]);
+const b={start:Date.parse('2026-12-14'),end:Date.parse('2026-12-20')};
+const ev=(category,name,sport,fields={})=>({category,name,sport,start_date_local:'2026-12-14T00:00:00',...fields});
+const events=[ev('NOTE','Baseball practice'),ev('TARGET','Weekly','running',{load_target:30}),ev('TARGET','Weekly','cycling',{load_target:360}),ev('WORKOUT','Ride','cycling',{moving_time:1800})];
+assert.equal(R.calendar(events,b,'cycling').phase,'');
+const cal=R.calendar([...events,ev('PLAN','Base 2','cycling',{description:'HR Z1-Z2: 80%'})],b,'cycling');
+assert.equal(cal.target.load,360);
+assert.equal(cal.planned.time,1800);
+assert.equal(cal.phase,'Base 2');
+assert.equal(cal.easy.hr,80);
+assert.equal(cal.easy.power,undefined);
+assert.equal(R.calendar(events,b,'running').target.load,30);
+assert.equal(R.advice({complete:false,ctl:30,atl:20}).title,'Week in progress');
+assert.equal(R.advice({complete:true}).title,'Insufficient data');
+const fresh={complete:true,ctl:45,atl:32,prevCtl:44,prevAtl:42,count:3,coverage:3};
+assert.equal(R.advice(fresh).title,'Consider a small increase');
+assert.equal(R.advice({...fresh,count:1,coverage:1}).title,'Insufficient data');
+assert.equal(R.advice({...fresh,unavailable:true}).title,'Insufficient data');
+assert.equal(R.advice({...fresh,fatigue:4}).title,'Prioritise recovery');
+assert.equal(R.advice({...fresh,phase:'Recovery'}).title,'Respect the lighter block');
+assert.equal(R.advice({...fresh,complete:false,finalDay:true}).title,'Maintain load');
+assert.equal(R.advice({...fresh,complete:false,finalDay:true,atl:85}).title,'Prioritise recovery');
+assert.equal(R.advice({...fresh,complete:false,clipped:true}).title,'Partial week');
+assert.equal(R.advice({...fresh,missingLoad:true}).title,'Insufficient data');
+const row=(kind,day,w,hr=135)=>({kind,day,average_power_w:w,average_hr_bpm:hr,moving_time_s:3600});
+const match=R.endurance([row('Virtual',10,164)],[row('Road',1,200),row('Virtual',2,155),row('Virtual',3,175,155)],false);
+assert.equal(match.previous.length,1);
+assert.equal(match.previous[0].average_power_w,155);
+assert.equal(R.endurance([row('Gravel',2,null)],[],false).current,null);
+const january=Date.parse('2026-01-01');
+const windows=R.effortWindows(january,R.periodBounds(january,'weekly').last);
+const feb=R.periodBounds(Date.parse('2024-02-14'),'monthly',0);
+assert.deepEqual(feb,{start:Date.parse('2024-02-01'),end:Date.parse('2024-02-29'),clipped:false,last:{from:Date.parse('2024-01-01'),to:Date.parse('2024-02-01')}});
+assert.equal(R.periodBounds(january,'biweekly').clipped,true);
+for(const mode of ['weekly','biweekly','monthly'])for(let first=0;first<7;first++){
+ let t=january;
+ while(t<Date.parse('2027-01-01')){
+  const p=R.periodBounds(t,mode,first);
+  assert.equal(p.start,t);
+  assert.ok(p.end>=t);
+  if(!p.clipped&&mode!=='monthly'){
+   assert.equal(new Date(p.start).getUTCDay(),first);
+   assert.equal((p.end-p.start)/86400000+1,mode==='weekly'?7:14);
+  }
+  t=p.end+86400000;
+ }
+ assert.equal(t,Date.parse('2027-01-01'));
+}
+assert.deepEqual(windows.prior,{from:Date.parse('2025-11-20'),to:january});
+assert.deepEqual(windows.last,{from:Date.parse('2025-12-22'),to:Date.parse('2025-12-29')});
+assert.deepEqual(windows.ytd,{from:january,to:january});
+assert.equal(R.comparisonDays(undefined),42);
+assert.equal(R.comparisonDays(7.5),42);
+assert.equal(R.comparisonDays(0),42);
+assert.equal(R.comparisonDays(366),42);
+assert.equal(R.effortWindows(january,windows.last,30).prior.from,Date.parse('2025-12-02'));
+const curve=R.efforts({secs:[5,60],curves:[{id:'r',watts:[300,200]},{id:'x',watts:[800,400]}]},[{id:'r',day:b.start}],b.start,false);
+assert.equal(curve[0].at,1);
+assert.equal(curve[0].current,undefined);
+assert.equal(curve.find(p=>p.at===5).current.value,300);
+assert.equal(curve.find(p=>p.at===60).current.value,200);
+assert.equal(R.efforts({secs:[1],curves:[{id:'r',watts:[300]}]},[{id:'r',day:b.start,ignorePower:true}],b.start,false)[0].current,undefined);
+assert.equal(R.efforts({distances:[1609.34],curves:[{id:'r',times:[425]}]},[{id:'r',day:b.start}],b.start,true)[2].current.value,425);
+const samples=f=>Array.from({length:4800},(_,i)=>f(i));
+const streams=[{type:'time',data:samples(i=>i)},{type:'watts',data:samples(i=>i<600||i>=4200?90:164)},
+ {type:'heartrate',data:samples(i=>i<2400?133:137)}];
+const block=R.steadyHour(streams);
+assert.equal(block.watts,164);
+assert.equal(block.hr,135);
+assert.equal(block.drift.toFixed(1),'3.0');
+assert.equal(R.steadyHour(streams.slice(1)),null);
+streams[1].data=samples(i=>i<2400?110:220);
+assert.equal(R.steadyHour(streams),null);
+console.log('Passed zones, events, recovery guards, comparable efforts and power curve');
