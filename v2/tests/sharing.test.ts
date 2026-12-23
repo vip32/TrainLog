@@ -14,7 +14,8 @@ import {
   revision,
 } from "../src/application/shared";
 import { available, spread } from "../src/domain/allocation";
-import { type CalendarEntry, calendarItems } from "../src/domain/calendar";
+import { type CalendarEntry, calendarItems, draftWeeks } from "../src/domain/calendar";
+import { parseResource, readResource } from "../src/infrastructure/resources";
 
 const owner = "i700";
 const signal = new AbortController().signal;
@@ -35,6 +36,52 @@ function store() {
 const change = (values: Fields, doc = emptyDoc(), entity = "settings"): Change => ({
   kind: "revision",
   revision: revision(entity, doc, values, crypto.randomUUID()),
+});
+test("Planning distinguishes personal phases and targets from protected entries after caching", async (t) => {
+  const range = { oldest: "2027-01-04", newest: "2027-01-10" };
+  const base = {
+    athlete_id: owner,
+    created_by_id: owner,
+    calendar_id: 1,
+    start_date_local: range.oldest,
+  };
+  const phase = { ...base, category: "NOTE", description: "Phase: Base" };
+  const target = { ...base, category: "TARGET", type: "Ride", time_target: 3600 };
+  const entries = [
+    phase,
+    target,
+    { ...phase, created_by_id: "coach" },
+    { ...target, created_by_id: null },
+    { ...phase, calendar_id: 2 },
+    { ...target, shared_event_id: 5 },
+    { ...phase, plan_folder_id: 7 },
+    { ...target, structure_read_only: true },
+    { ...phase, athlete_cannot_edit: true },
+    { ...target, hide_from_athlete: true },
+  ].map((e, i) => ({ ...e, id: String(i + 1) }));
+  let fields: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: URL) => {
+    fields = url.searchParams.get("fields")?.split(",") ?? [];
+    return Response.json(
+      entries.map((e) => Object.fromEntries(Object.entries(e).filter(([k]) => fields.includes(k)))),
+    );
+  });
+  const auth = { authorization: () => "synthetic", logout() {} };
+  const result = await readResource(auth, owner, "events", range, signal);
+  const cached = parseResource("events", result.value, range);
+  const items = calendarItems(cached);
+  assert.deepEqual(
+    items.map((e) => e.locked),
+    entries.map((_, i) => i >= 2),
+  );
+  assert.ok(cached.every((e) => !("athlete_id" in e) && !("created_by_id" in e)));
+  const values = { minutes: 60, distance: 0, load: 0 };
+  const preview = (i: number) =>
+    draftWeeks(range.oldest, 1, values, items.slice(i, i + 1), "Cycling")[0]?.action;
+  assert.equal(preview(1), "Already planned");
+  assert.equal(preview(3), "Protected");
+  const other = await readResource(auth, "other", "events", range, signal);
+  assert.ok(calendarItems(parseResource("events", other.value, range)).every((e) => e.locked));
 });
 test("A personal calendar note with a provider-assigned UID verifies and restores all settings", async () => {
   const { data, io } = store();

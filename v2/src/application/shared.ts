@@ -1,5 +1,5 @@
 import { available } from "../domain/allocation";
-import { type CalendarEntry, calendarItems, weekStart } from "../domain/calendar";
+import { type CalendarEntry, calendarItems, protectedEntry, weekStart } from "../domain/calendar";
 import { shiftDay } from "../domain/fitness";
 import { appearances, dayRanges, defaultLayout, layoutOf, themes, type View } from "./week";
 
@@ -133,22 +133,6 @@ export type Shared = {
 export const emptyDoc = (): DocumentState => ({ values: {}, heads: {}, conflicts: {} });
 export const marker = "[TrainLog/2] ";
 export const storageDate = "2000-01-03";
-export function protectedEntry(e: CalendarEntry) {
-  return !!(
-    e.athlete_cannot_edit ||
-    e.structure_read_only ||
-    e.shared_event_id != null ||
-    e.plan_applied ||
-    e.plan_folder_id != null ||
-    e.plan_workout_id != null ||
-    e.plan_athlete_id ||
-    // The provider assigns calendar 1 to personal creates. Accept it only
-    // with an explicit creator matching the athlete. Callers verify the owner.
-    (e.calendar_id != null &&
-      (e.calendar_id !== 1 || !e.created_by_id || e.created_by_id !== e.athlete_id)) ||
-    e.hide_from_athlete
-  );
-}
 function validPatch(r: Revision) {
   const goal = r.entity !== "settings";
   if (
@@ -185,9 +169,8 @@ export function recover(notes: CalendarEntry[], owner: string): Shared {
     if (
       !text.startsWith(marker) ||
       text.length > 4096 ||
-      protectedEntry(e) ||
       e.athlete_id !== owner ||
-      (e.created_by_id != null && e.created_by_id !== owner)
+      protectedEntry(e, owner)
     )
       throw Error("Unrecognized or protected note");
     const r = JSON.parse(text.slice(marker.length));
@@ -380,13 +363,7 @@ function free(change: Native, entries: CalendarEntry[]) {
   );
 }
 function matches(body: CalendarEntry, e: CalendarEntry, owner: string) {
-  if (
-    !e.id ||
-    e.athlete_id !== owner ||
-    (e.created_by_id != null && e.created_by_id !== owner) ||
-    protectedEntry(e)
-  )
-    return false;
+  if (!e.id || e.athlete_id !== owner || protectedEntry(e, owner)) return false;
   return Object.entries(body).every(([k, v]) => {
     if (k === "id" || k === "uid") return true;
     const actual = e[k as keyof CalendarEntry];

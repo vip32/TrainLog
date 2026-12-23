@@ -6,6 +6,7 @@ export const earlier = (a: string, b: string) => (a.localeCompare(b) <= 0 ? a : 
 export const later = (a: string, b: string) => (a.localeCompare(b) >= 0 ? a : b);
 export type Dates = { oldest: string; newest: string };
 export type CalendarEntry = {
+  locked?: boolean;
   uid?: string | null;
   athlete_id?: string | null;
   created_by_id?: string | null;
@@ -36,6 +37,23 @@ export type CalendarEntry = {
   athlete_cannot_edit?: boolean | null;
   structure_read_only?: boolean | null;
 };
+// Calendar 1 is personal only when the creator and athlete match the signed-in owner.
+export function protectedEntry(e: CalendarEntry, owner = e.athlete_id) {
+  return !!(
+    e.athlete_cannot_edit ||
+    e.structure_read_only ||
+    e.shared_event_id != null ||
+    e.plan_applied ||
+    e.plan_folder_id != null ||
+    e.plan_workout_id != null ||
+    e.plan_athlete_id ||
+    e.hide_from_athlete ||
+    (e.created_by_id != null && e.created_by_id !== owner) ||
+    (e.athlete_id != null && e.athlete_id !== owner) ||
+    (e.calendar_id != null &&
+      (e.calendar_id !== 1 || !owner || e.athlete_id !== owner || e.created_by_id !== owner))
+  );
+}
 export const daysBetween = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 86400000;
 export const weekStart = (date: string, first = 1) =>
   shiftDay(date, -((new Date(date).getUTCDay() + 7 - first) % 7));
@@ -89,17 +107,7 @@ export function calendarItems(events: CalendarEntry[]) {
         availability: e.training_availability,
         limit: e.max_training_time,
         sports: e.can_train_sports,
-        locked: !!(
-          e.athlete_cannot_edit ||
-          e.structure_read_only ||
-          e.plan_applied ||
-          e.plan_folder_id != null ||
-          e.plan_workout_id != null ||
-          e.plan_athlete_id ||
-          e.shared_event_id != null ||
-          e.calendar_id != null ||
-          e.hide_from_athlete
-        ),
+        locked: e.locked ?? protectedEntry(e),
         minutes:
           (phase
             ? suggested("seconds")

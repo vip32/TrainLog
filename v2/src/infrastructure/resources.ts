@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { protectedEntry } from "../domain/calendar";
 import {
   AccessDenied,
   type ActivityAuth,
@@ -122,7 +123,7 @@ const curves = z.object({
 const schemas = {
   sports: z.array(sport),
   wellness: z.array(wellness),
-  events: z.array(event),
+  events: z.array(event.extend({ locked: z.boolean().optional() })),
   seasons: z.array(event),
   settings,
   device: settings,
@@ -270,7 +271,10 @@ export async function readResource(
       params = {
         ...range,
         fields: Object.keys(event.shape)
-          .filter((k) => !["athlete_id", "created_by_id", "uid"].includes(k))
+          .filter(
+            (k) =>
+              k !== "uid" && (kind === "events" || !["athlete_id", "created_by_id"].includes(k)),
+          )
           .join(","),
       };
       if (kind === "seasons") params.category = "SEASON_START";
@@ -301,7 +305,15 @@ export async function readResource(
     if (!profile.success) throw new ReadFailure("malformed");
     if (profile.data.id !== owner) throw new AccessDenied();
   }
-  const value = parseResource(kind, raw, range, activity);
+  // Keep the display decision in the cache, never the creator or athlete IDs.
+  // Calendar writes verify ownership independently from a fresh provider read.
+  const value =
+    kind === "events"
+      ? parseResource("events", raw, range).map((entry) => {
+          const { athlete_id, created_by_id, uid, ...fields } = entry;
+          return { ...fields, locked: protectedEntry(entry, owner) };
+        })
+      : parseResource(kind, raw, range, activity);
   const key = activity ? `${kind}:${activity}` : kind;
   return {
     key,

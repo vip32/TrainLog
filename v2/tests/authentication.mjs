@@ -190,12 +190,17 @@ async function calendarSaves(browser) {
         return route.fulfill({ headers, json: event });
       }
       assert.equal(req.method(), "GET");
-      const json = entries.filter(
-        (e) =>
-          (!q.get("category") || e.category === q.get("category")) &&
-          e.start_date_local >= q.get("oldest") &&
-          e.start_date_local.slice(0, 10) <= q.get("newest").slice(0, 10),
-      );
+      const fields = q.get("fields").split(",");
+      const json = entries
+        .filter(
+          (e) =>
+            (!q.get("category") || e.category === q.get("category")) &&
+            e.start_date_local >= q.get("oldest") &&
+            e.start_date_local.slice(0, 10) <= q.get("newest").slice(0, 10),
+        )
+        .map((entry) =>
+          Object.fromEntries(Object.entries(entry).filter(([k]) => fields.includes(k))),
+        );
       return route.fulfill({ headers, json });
     });
     await page.getByLabel("Allow calendar saves").setChecked(write);
@@ -253,6 +258,16 @@ async function calendarSaves(browser) {
   await phone.waitForFunction(() => location.hash.includes("period=fortnight"));
   await account(phone, "Planning");
   await phone.getByText("Ride 200 km", { exact: true }).waitFor();
+  await click(phone, "Jump to date");
+  const date = phone.getByLabel("Date", { exact: true });
+  await date.fill("2027-01-04");
+  await date.press("Enter");
+  const phase = phone.locator(".plan-row").filter({ hasText: "Build" });
+  const target = phone.getByRole("row").filter({ hasText: "Cycling" }).first();
+  await phase.waitFor();
+  await target.waitFor();
+  assert.doesNotMatch(await phase.innerText(), /Protected/);
+  assert.doesNotMatch(await target.innerText(), /Protected/);
   assert.ok(await phone.getByRole("button", { name: "Add goal" }).isDisabled());
   await phone.getByText(/Season starts · 1/).waitFor();
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
