@@ -50,7 +50,14 @@ export interface History {
 }
 export interface Connection {
   readonly history: History;
-  usage(): Promise<{ days: number; activities: number; bytes: number }>;
+  usage(): Promise<{
+    days: number;
+    activities: number;
+    bytes: number;
+    power?: number;
+    pace?: number;
+    notice?: string;
+  }>;
   subscribe(week: CalendarWeek, signal: AbortSignal, notify: (data: Snapshot) => void): void;
   load(
     week: CalendarWeek,

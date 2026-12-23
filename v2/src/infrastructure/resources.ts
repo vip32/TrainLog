@@ -159,17 +159,23 @@ export function parseResource<K extends Kind>(
   if (kind === "power" || kind === "pace") {
     const set = data as Resource<"power">;
     const x = kind === "power" ? "secs" : "distances";
-    const steps = set[x] ?? (kind === "power" ? axis.power : axis.pace);
+    const supplied = set[x];
+    const steps = supplied ?? axis[kind as "power" | "pace"];
     set[x] = steps;
     if (
       !steps.length ||
-      steps.some((n) => n === null || n <= 0) ||
-      set.curves.some(
-        (r) =>
-          (kind === "power" ? r.watts : (r.times ?? r.secs ?? r.values))?.length !== steps.length,
-      )
+      steps.some((n, i) => n === null || n <= (steps[i - 1] ?? 0)) ||
+      new Set(set.curves.map((c) => c.id)).size !== set.curves.length
     )
       throw new ReadFailure("partial");
+    for (const curve of set.curves) {
+      const values = kind === "power" ? curve.watts : (curve.times ?? curve.secs ?? curve.values);
+      if (!values || values.length > steps.length || (!supplied && values.length !== steps.length))
+        throw new ReadFailure("partial");
+      // Short activities may end before the final duration or distance. Keep
+      // positional holes intact and never invent a zero for an absent effort.
+      while (values.length < steps.length) values.push(null);
+    }
   }
   return data as Resource<K>;
 }

@@ -194,6 +194,73 @@ async function race(browser, conditional = false) {
   );
 }
 
+async function recovery(browser) {
+  let description =
+    '[trainlog:settings:v1]\n{"version":1,"comparisonDays":42,"period":"weekly","future":true}\n[/trainlog:settings]';
+  let online = true,
+    owner = "fixture",
+    writes = 0,
+    allowed = true;
+  const handler = async (req, url) => {
+    if (!online) return { status: 503, body: "" };
+    if (!allowed) return { status: 403, body: "" };
+    if (url.pathname === "/fixture" && req.method() === "GET")
+      return { json: { complete: true, notes: [{ id: 1, description, owner, protected: false }] } };
+    if (url.pathname === "/fixture/1" && req.method() === "PUT") {
+      writes++;
+      description = req.postData();
+      return { body: "" };
+    }
+  };
+  const start = async () => {
+    const page = await profile(browser, "test-results/lab", handler);
+    await page.goto(callback);
+    return page;
+  };
+  const a = await start(),
+    b = await start();
+  for (const p of [a, b]) {
+    await p.click("#recover");
+    await wait(p, "42/weekly/true");
+  }
+  await a.click("#days");
+  await wait(a, "observed");
+  await b.click("#month");
+  await wait(b, "observed");
+  const c = await start();
+  for (const p of [a, b, c]) {
+    await p.click("#recover");
+    await wait(p, "21/monthly/true");
+  }
+  online = false;
+  await a.click("#days");
+  await wait(a, "Rejected");
+  online = true;
+  allowed = false;
+  await b.click("#month");
+  await wait(b, "Rejected");
+  allowed = true;
+  owner = "different";
+  await c.click("#recover");
+  await wait(c, "Rejected");
+  assert.equal(writes, 2);
+  owner = "fixture";
+  await a.click("#recover");
+  await wait(a, "21/monthly/true");
+  await c.evaluate(() => {
+    let checks = 0;
+    Object.defineProperty(navigator.storage, "estimate", {
+      value: async () => ({ quota: 100, usage: ++checks > 1 ? 96 : 10 }),
+    });
+  });
+  await c.click("#pressure");
+  await wait(c, "detail:old/settings/streams:new");
+  await Promise.all([a, b, c].map((p) => p.context().close()));
+  console.log(
+    "Three isolated profiles recovered settings. Outage, permission, ownership and cache pressure checks passed",
+  );
+}
+
 async function archive(browser) {
   const directory = await mkdtemp(join(tmpdir(), "TrainLog relocated "));
   try {
@@ -278,6 +345,7 @@ for (const engine of [chromium, firefox]) {
     await oauth(browser);
     await race(browser);
     await race(browser, true);
+    await recovery(browser);
     if (!process.argv.includes("--gates-only")) {
       await archive(browser);
       await smoke(browser);

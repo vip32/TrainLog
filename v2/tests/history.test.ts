@@ -4,7 +4,16 @@ import { normalizeRange, ReadFailure } from "../src/infrastructure/activities";
 import { ActivityCache } from "../src/infrastructure/activityCache";
 import { mapCalendarChange } from "../src/infrastructure/calendarChanges";
 import { matches, plan } from "../src/infrastructure/history";
+import { quotaError } from "../src/infrastructure/quota";
 import { parseResource } from "../src/infrastructure/resources";
+
+test("Only storage quota failures trigger cleanup and retry", () => {
+  const error = new DOMException("full", "QuotaExceededError");
+  assert.ok(quotaError(error));
+  assert.ok(quotaError({ name: "AbortError", inner: error }));
+  assert.ok(quotaError({ name: "BulkError", failures: [error] }));
+  assert.ok(!quotaError(new DOMException("cancelled", "AbortError")));
+});
 
 const today = "2026-02-01";
 const range = { oldest: "2026-01-01", newest: today };
@@ -54,6 +63,40 @@ test("Resource projections reject ambiguous data and strip private fields", () =
       .distances,
     [400, 1000, 1609, 3000, 5000, 10000],
   );
+});
+test("Short efforts retain their measured prefix and never shift gaps on a shared axis", () => {
+  const power = parseResource(
+    "power",
+    {
+      secs: [1, 5, 30],
+      curves: [
+        { id: "a", watts: [620, null, 380] },
+        { id: "b", watts: [430] },
+        { id: "c", watts: [] },
+      ],
+    },
+    range,
+  );
+  assert.deepEqual(
+    power.curves.map((c) => c.watts),
+    [
+      [620, null, 380],
+      [430, null, null],
+      [null, null, null],
+    ],
+  );
+  const pace = parseResource(
+    "pace",
+    { distances: [400, 1000], curves: [{ id: "a", secs: [92] }] },
+    range,
+  );
+  assert.deepEqual(pace.curves[0]?.secs, [92, null]);
+  assert.throws(
+    () =>
+      parseResource("pace", { distances: [400], curves: [{ id: "a", times: [100, 240] }] }, range),
+    ReadFailure,
+  );
+  assert.throws(() => parseResource("power", { secs: [5, 5], curves: [] }, range), ReadFailure);
 });
 test("Changing an old summary invalidates curves and that activity's sensors only", async () => {
   const cache = new ActivityCache(),

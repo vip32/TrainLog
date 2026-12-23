@@ -560,9 +560,12 @@ async function allHistory(browser, oauth = false) {
       case "events":
         return ok([{ id: 3, category: "SEASON_START", start_date_local: "2026-01-01" }]);
       case "activity-power-curves":
-        return ok({ curves: [{ id: "old", watts: [300, 290, 280, 230, 200, 192, null] }] });
+        return ok({
+          secs: [1, 5, 30, 60, 300, 1200, 3600],
+          curves: [{ id: "old", watts: [300, 290, 280, 230, 200, 192] }],
+        });
       case "activity-pace-curves":
-        return ok([]);
+        return ok({ distances: [400, 1000, 5000], curves: [{ id: "today", times: [120, 340] }] });
       case "streams":
         return ok([
           { type: "time", data: [0, 1] },
@@ -611,6 +614,7 @@ async function allHistory(browser, oauth = false) {
   assert.equal(calls.filter((r) => r[1] === "2026-01-01").length, 1);
   assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
   await page.getByText(/3 activities ·/).waitFor();
+  await page.getByText(/Power curves: 1 · Pace curves: 1/).waitFor();
   const inspect = () =>
     page.evaluate(async (hostedSync) => {
       const db = await new Promise((resolve, reject) => {
@@ -659,12 +663,7 @@ async function allHistory(browser, oauth = false) {
       ),
     );
     await click(page, "Resync all");
-    await page
-      .getByText(
-        /Checking activity index|Activities · 2026|Activities · 2025|Power curves|Pace curves|Sensor data|Activity details/,
-      )
-      .first()
-      .waitFor();
+    await page.getByRole("progressbar", { name: "History progress" }).waitFor();
     await page.getByText(/Sync complete/).waitFor({ timeout: 18000 });
     assert.ok(
       !calls.some(([path]) =>
@@ -721,13 +720,29 @@ async function allHistory(browser, oauth = false) {
     priorIndex + 1,
   );
   assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
-  await partner.close();
   await open();
   await page.getByLabel("Go to week").fill("2025-03-04");
   await click(page, "Early ride");
   await page.getByText(/182 W/).waitFor();
   assert.equal(calls.filter((r) => r[0] === "old").length, 1);
   await click(page, "Close details");
+  // Interrupt a real Web Lock owner after its first annual transaction.
+  const countCurrentYear = () => calls.filter(([, start]) => start === "2026-01-01").length;
+  const before = countCurrentYear();
+  const blockedRead = Promise.withResolvers();
+  await partner.route(/activities\?.*oldest=2025-01-01/, async (route) => {
+    blockedRead.resolve();
+    await partner.waitForEvent("close");
+    await route.abort().catch(() => {});
+  });
+  await partner.getByRole("button", { name: /History sync/ }).click();
+  await click(partner, "Resync all");
+  await page.getByRole("progressbar").waitFor();
+  await blockedRead.promise;
+  await partner.close();
+  await page.getByText(/Sync complete/).waitFor({ timeout: 20000 });
+  assert.equal(countCurrentYear(), before + 1);
+  assert.equal(calls.filter(([kind]) => kind === "streams").length, 6);
   incomplete = true;
   await click(page, "Resync all");
   await page.getByText(/Incomplete response.*2025/).waitFor();
@@ -738,6 +753,7 @@ async function allHistory(browser, oauth = false) {
   await click(page, "Resync all");
   await page.getByText(/Finished with unavailable data/).waitFor({ timeout: 18000 });
   const latest = await inspect();
+  assert.ok(!latest.entries.some((e) => e.kind === "wellness"));
   assert.equal(latest.rows.length, 2);
   assert.ok(latest.rows.some((r) => r.name === "Moved and edited" && r.date === "2026-05-04"));
   assert.ok(!latest.entries.some((e) => e.activity === "gone"));

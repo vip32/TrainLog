@@ -1,7 +1,9 @@
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
 import type { Progress } from "../application/connection";
+import { calendarWeek } from "../domain/calendarWeek";
 import { type Range, type Summary, summarySchema } from "./activities";
+import { CacheBudget } from "./quota";
 import { type Entry, type Kind, parseResource, type Resource } from "./resources";
 
 const checkpoint = z.object({
@@ -91,6 +93,7 @@ function bucket(range: Range, batch: Batch) {
 // Store empty days explicitly as verified coverage. An absent day is a cache miss.
 // Moves retain unrelated summaries and the previous timestamp on the old day.
 export class ActivityCache {
+  private budget = new CacheBudget();
   private memory = new Map<string, Day>();
   private db?: Dexie;
   private days?: Table<Day, string>;
@@ -115,7 +118,18 @@ export class ActivityCache {
       });
     else for (const entry of this.resources.values()) extra += entry.bytes;
     const bytes = extra + new TextEncoder().encode(JSON.stringify(valid)).byteLength;
+    const curves = await Promise.all(
+      (["power", "pace"] as const).map(async (kind) => {
+        const data = await this.resource(kind);
+        return data?.value.curves.filter((r) =>
+          (r.watts ?? r.times ?? r.secs ?? r.values)?.some((v) => v != null && v > 0),
+        ).length;
+      }),
+    );
     return {
+      power: curves[0],
+      pace: curves[1],
+      notice: this.budget.notice,
       days: valid.filter((day) => !day.partial).length,
       activities: valid.reduce((sum, day) => sum + day.rows.length, 0),
       bytes,
@@ -128,6 +142,7 @@ export class ActivityCache {
       const db = new Dexie(`trainlog:v2:intervals:${owner}`);
       db.version(1).stores({ activityDays: "date,*ids" });
       db.version(2).stores({ resources: "key,kind,bytes,checkedAt", jobs: "id" });
+      db.version(3).stores({ resources: "key,kind,bytes,checkedAt,[kind+checkedAt]" });
       this.db = db;
       this.days = db.table("activityDays");
       if (typeof BroadcastChannel !== "undefined") {
@@ -147,7 +162,11 @@ export class ActivityCache {
     return this.db.table("resources");
   }
   async restrict(excluded: Kind[], signal: AbortSignal) {
-    if (!this.persistent || !excluded.length) return;
+    if (!excluded.length) return;
+    signal.throwIfAborted();
+    for (const [key, item] of this.resources)
+      if (excluded.includes(item.kind)) this.resources.delete(key);
+    if (!this.persistent) return;
     try {
       await this.entries.where("kind").anyOf(excluded).delete();
     } catch {
@@ -213,11 +232,14 @@ export class ActivityCache {
     signal.throwIfAborted();
     if (this.db && this.days) {
       const jobs = this.db.table("jobs");
-      await this.db.transaction("rw", jobs, this.entries, async () => {
-        if (entry) await this.entries.put(entry);
-        if (progress) await jobs.put(progress);
-        signal.throwIfAborted();
-      });
+      const db = this.db;
+      await this.budget.write(db, signal, entry?.bytes ?? 0, () =>
+        db.transaction("rw", jobs, this.entries, async () => {
+          if (entry) await this.entries.put(entry);
+          if (progress) await jobs.put(progress);
+          signal.throwIfAborted();
+        }),
+      );
     } else {
       if (entry) this.resources.set(entry.key, entry);
       if (progress) this.progress = progress;
@@ -296,33 +318,41 @@ export class ActivityCache {
     const db = this.db;
     if (days && db) {
       try {
-        await db.transaction("rw", days, this.entries, db.table("jobs"), async (tx) => {
-          const cancel = () => tx.abort();
-          signal.throwIfAborted();
-          signal.addEventListener("abort", cancel, { once: true });
-          try {
-            const moved = ids.size
-              ? await days
-                  .where("ids")
-                  .anyOf([...ids])
-                  .distinct()
-                  .toArray()
-              : [];
-            for (const day of moved) {
-              if (!next.has(day.date)) next.set(day.date, withoutMoved(daySchema.parse(day), ids));
-            }
-            const old = await days.bulkGet([...next.keys()]);
-            const prior = old.filter((d): d is Day => !!d);
-            if (batch.partial) retainUnconfirmed(prior, next, ids);
-            const keys = invalidated(prior, next);
-            if (keys.length) await this.entries.bulkDelete(keys);
-            if (progress) await db.table("jobs").put(progress);
-            await days.bulkPut([...next.values()]);
-            signal.throwIfAborted();
-          } finally {
-            signal.removeEventListener("abort", cancel);
-          }
-        });
+        await this.budget.write(
+          db,
+          signal,
+          JSON.stringify(batch.rows).length,
+          () =>
+            db.transaction("rw", days, this.entries, db.table("jobs"), async (tx) => {
+              const cancel = () => tx.abort();
+              signal.throwIfAborted();
+              signal.addEventListener("abort", cancel, { once: true });
+              try {
+                const moved = ids.size
+                  ? await days
+                      .where("ids")
+                      .anyOf([...ids])
+                      .distinct()
+                      .toArray()
+                  : [];
+                for (const day of moved) {
+                  if (!next.has(day.date))
+                    next.set(day.date, withoutMoved(daySchema.parse(day), ids));
+                }
+                const old = await days.bulkGet([...next.keys()]);
+                const prior = old.filter((d): d is Day => !!d);
+                if (batch.partial) retainUnconfirmed(prior, next, ids);
+                const keys = invalidated(prior, next);
+                if (keys.length) await this.entries.bulkDelete(keys);
+                if (progress) await db.table("jobs").put(progress);
+                await days.bulkPut([...next.values()]);
+                signal.throwIfAborted();
+              } finally {
+                signal.removeEventListener("abort", cancel);
+              }
+            }),
+          !progress && range.newest >= calendarWeek().oldest,
+        );
       } catch (error) {
         signal.throwIfAborted();
         if (progress) throw error;

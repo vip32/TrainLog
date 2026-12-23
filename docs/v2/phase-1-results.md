@@ -2,7 +2,11 @@
 
 [Implementation plan](implementation-plan.md) · [Gate criteria](feasibility.md) · [Reproduction commands](../../v2/README.md)
 
-**Outcome** · The synthetic dashboard and test harness run locally. Neither live gate is approved for release. At the time of this experiment there was no registered test client. Calendar work was limited to synthetic records by request. No real OAuth exchange, athlete read, calendar mutation or revocation took place.
+**Hosted verification, December 2026** · Client 2747 was approved. The GitHub Pages app completed OAuth and read the authorized account. The activity index count matched the independent provider count and 19 sampled weeks matched across all recorded years. The Complete import was paused during detail downloads. This was a separate, temporary session. In a subsequent remembered session Brave restored sign-in and the existing device cache across a process restart. A historical detail retained its original check time. This does not verify a complete archive, live revocation or the local-key targets.
+
+**Isolated verification** · On Chromium and Firefox, two independent profiles applied changes to different fields and a third recovered both from the synthetic service. Unknown compatible data survived. Connectivity loss, denied reads and wrong ownership stopped further writes. The concurrent unconditional PUT counterexample below still prevents live writes. Keep real calendars out of these fixtures.
+
+**Original outcome** · The synthetic dashboard and test harness ran locally. At the time of this experiment there was no registered test client. Calendar work was limited to synthetic records by request.
 
 **Subsequent change** · Client 2747 was registered with approval pending. The [authentication design](architecture.md#authentication) supersedes the original direct-file OAuth requirement below. One application supports local keys and registered OAuth callbacks. The original probes remain here for context. See the [current verification matrix](feasibility.md#gate-a-standalone-html-and-oauth).
 

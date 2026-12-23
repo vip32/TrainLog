@@ -78,7 +78,10 @@ export function HistoryPanel({
                 stats.days +
                 " days checked · about " +
                 Math.ceil(stats.bytes / 1024).toLocaleString() +
-                " KB",
+                " KB" +
+                (stats.power != null ? ` · Power curves: ${stats.power}` : "") +
+                (stats.pace != null ? ` · Pace curves: ${stats.pace}` : "") +
+                (stats.notice ? ` · ${stats.notice}` : ""),
             );
         })
         .catch(() => {

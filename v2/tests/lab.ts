@@ -1,5 +1,7 @@
+import { calendarWeek } from "../src/domain/calendarWeek";
+import { ActivityCache } from "../src/infrastructure/activityCache";
 import { PublicClient } from "../src/infrastructure/oauth";
-import { type Calendar, tryPatch } from "../src/infrastructure/settingsNote";
+import { type Calendar, discover, tryPatch } from "../src/infrastructure/settingsNote";
 
 const issuer = "https://provider.test";
 const client = new PublicClient(issuer, "fixture-client", location.origin + location.pathname);
@@ -43,6 +45,39 @@ on("#logout", async () => {
 });
 on("#days", () => tryPatch(calendar, "fixture", { comparisonDays: 21 }));
 on("#month", () => tryPatch(calendar, "fixture", { period: "monthly" }));
+on("#recover", async () => {
+  const found = discover(await calendar.list(), "fixture")?.settings;
+  return found ? [found.comparisonDays, found.period, found.future].join("/") : "Missing";
+});
+on("#pressure", async () => {
+  const cache = new ActivityCache();
+  cache.open("quota-fixture");
+  const signal = new AbortController().signal;
+  const today = calendarWeek().today;
+  try {
+    for (const [kind, activity] of [
+      ["power", undefined],
+      ["streams", "old"],
+      ["streams", "new"],
+      ["detail", "old"],
+      ["settings", undefined],
+    ] as const) {
+      const date = activity === "new" ? today : "2000-01-01";
+      await cache.save(signal, undefined, {
+        key: activity ? `${kind}:${activity}` : kind,
+        kind,
+        activity,
+        range: { oldest: date, newest: date },
+        checkedAt: 1,
+        bytes: kind === "power" ? 100 : 1024 * 1024,
+        value: [],
+      });
+    }
+    return [...(await cache.keys())].sort().join("/");
+  } finally {
+    await cache.clear();
+  }
+});
 if (location.search)
   run(async () => {
     await client.finish();

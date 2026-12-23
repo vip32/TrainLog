@@ -246,6 +246,7 @@ export function createHistory(
               )
                 throw error;
               const reason = error instanceof Unavailable ? error.reason : error.kind;
+              if (reason === "forbidden" && !task.id) await cache.restrict([task.kind], signal);
               next.unavailable = [...new Set([...next.unavailable, `${task.kind} (${reason})`])];
               next.skipped++;
               await cache.save(signal, next);
