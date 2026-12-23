@@ -34,7 +34,7 @@ Select **Cache training data on this device** alone to sign in again each time w
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
-Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, jump to a date, then switch between all sports, Cycling and Running. Activities opens the same period as a searchable, sortable list. Settings includes enabled sports, training period, first day of week, comparison days, independent distance and elevation units, temperature, theme, appearance and automatic refresh. The address retains these choices on reload. Shared preference writes remain disabled.
+Overview starts on the current Monday–Sunday week. Choose Weekly, Biweekly or Monthly under **Settings → Training period**. Use the banner to move between periods or jump to a date. Activities opens the same period as a searchable, sortable list. Settings includes enabled sports, training period, first day of week, comparison days, independent distance and elevation units, temperature, theme, appearance and automatic refresh. The address retains these choices on reload. Shared preference writes remain disabled.
 
 **Season** opens on the current year. Pick a native training season or calendar year and a comparison. Weekly, biweekly and monthly Trend groups also drive the totals table. Select a bar or period to inspect individual activities. Without calendar access, calendar years are still available.
 

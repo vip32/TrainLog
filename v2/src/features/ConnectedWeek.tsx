@@ -381,17 +381,6 @@ export function ConnectedWeek({
               >
                 <Icon name="calendar" />
               </button>
-              <select
-                aria-label="Reporting period"
-                value={mode}
-                onChange={(e) =>
-                  update({ period: e.target.value as View["period"], trend: undefined })
-                }
-              >
-                <option value="weekly">Weekly</option>
-                <option value="biweekly">Biweekly</option>
-                <option value="monthly">Monthly</option>
-              </select>
               <label className="through">
                 Jump to
                 <input

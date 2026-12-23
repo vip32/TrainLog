@@ -530,7 +530,10 @@ async function dashboard(browser) {
   await link("Overview");
   await page.locator(".bars li").nth(13).waitFor();
   assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
-  await choose("Reporting period", "monthly");
+  assert.equal(await page.locator(".hero-controls select").count(), 0);
+  await link("Settings");
+  await choose("Training period", "monthly");
+  await link("Overview");
   await page.locator(".bars li").nth(30).waitFor();
   assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
   const slider = page.getByRole("slider", { name: "Inspect daily duration" });
@@ -540,6 +543,10 @@ async function dashboard(browser) {
   assert.match(await slider.getAttribute("aria-valuetext"), /31 Dec/);
   await fits();
   await page.goBack();
+  await page.getByLabel("Training period").waitFor();
+  await page.goBack();
+  await page.getByRole("combobox", { name: "Training period" }).waitFor();
+  await link("Overview");
   await page.getByRole("button", { name: "This fortnight" }).waitFor();
   await page.reload();
   await page.locator(".bars li").nth(13).waitFor();
