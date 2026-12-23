@@ -593,7 +593,7 @@ function Performance({ props, run }: { props: PageProps & { native: Season[] }; 
   const native = props.native.find((s) => s.oldest <= week.oldest);
   const choice = view.reference === "STD" && !native ? "Prior" : (view.reference ?? "Prior");
   const period =
-    view.period === "monthly" ? "month" : view.period === "biweekly" ? "fortnight" : "week";
+    view.period === "monthly" ? "month" : view.period === "fortnight" ? "fortnight" : "week";
   const label = (c: string) =>
     c === "Prior" ? days + " days" : c === "Last" ? "Last " + period : c;
   const prior = referenceRange(week, choice, days, week.today, native?.oldest);

@@ -32,7 +32,7 @@ test("Adjacent season starts clip weeks and months without duplicate days", () =
   assert.equal(list.native[1]?.newest, "2027-01-02");
   assert.equal(list.native[0]?.newest, "2027-01-05");
   assert.equal(seasons([m, { ...m, id: "2" }], "2027-01-05").conflict, true);
-  for (const mode of ["weekly", "monthly", "biweekly"] as const) {
+  for (const mode of ["weekly", "monthly", "fortnight"] as const) {
     const rows = groups(
       { oldest: "2026-12-18", newest: "2027-01-02" },
       [ride, { ...ride, start: "2027-01-02" }, { ...ride, start: "2027-01-03" }],

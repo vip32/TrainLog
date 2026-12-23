@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection, Problem, Snapshot } from "../application/connection";
-import { appearances, dayRanges, themes, type View } from "../application/week";
+import { appearances, dayRanges, periodLabels, themes, type View } from "../application/week";
 import {
   calendarWeek,
   offsetFor,
@@ -83,7 +83,7 @@ export function ConnectedWeek({
   onExit: (expired: boolean, clearFailed: boolean) => void;
 }) {
   const { period: mode = "weekly", first = 1, sport = "All", date } = view;
-  const unit = mode === "monthly" ? "month" : mode === "biweekly" ? "fortnight" : "week";
+  const unit = mode === "monthly" ? "month" : mode === "fortnight" ? "fortnight" : "week";
   const [clock, setClock] = useState(() => new Date());
   const accountPage = page === "Settings" || page === "Profile";
   const planning = page === "Planning";
@@ -494,9 +494,11 @@ export function ConnectedWeek({
                     update({ period: e.target.value as View["period"], trend: undefined })
                   }
                 >
-                  <option value="weekly">Weekly</option>
-                  <option value="biweekly">Biweekly</option>
-                  <option value="monthly">Monthly</option>
+                  {Object.entries(periodLabels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>

@@ -52,7 +52,7 @@ on("#switch", async () => {
   account = account === "fixture" ? "second" : "fixture";
   return account;
 });
-on("#days", () => tryPatch(calendar, account, { comparisonDays: 21 }));
+on("#days", () => tryPatch(calendar, account, { comparisonDays: 30 }));
 on("#reset", () => tryPatch(calendar, account, { comparisonDays: 42 }));
 on("#month", () => tryPatch(calendar, account, { period: "monthly" }));
 on("#recover", async () => {

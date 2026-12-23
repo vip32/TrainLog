@@ -1,8 +1,9 @@
 import { z } from "zod";
+import { dayRanges } from "../application/week";
 
 const fields = {
-  comparisonDays: z.number().int().min(7).max(365),
-  period: z.enum(["weekly", "biweekly", "monthly"]),
+  comparisonDays: z.number().refine((value) => dayRanges.includes(value)),
+  period: z.enum(["weekly", "fortnight", "monthly"]),
   refreshMinutes: z.literal([1, 5, 10]),
   weekStart: z.number().int().min(0).max(6),
   sports: z

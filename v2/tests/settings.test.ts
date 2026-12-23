@@ -51,13 +51,13 @@ test("two cold reads, unrelated fields, last explicit save, intact goals and pro
   const goals = structuredClone(notes.slice(1));
   for (const patch of [
     { period: "monthly" },
-    { comparisonDays: 21 },
-    { comparisonDays: 28 },
+    { comparisonDays: 30 },
+    { comparisonDays: 90 },
   ] as const)
     assert.equal(await tryPatch(calendar, "fixture", patch), "observed");
   assert.deepEqual(discover(await calendar.list(), "fixture")?.settings, {
     version: 1,
-    comparisonDays: 28,
+    comparisonDays: 90,
     future: true,
     period: "monthly",
   });
@@ -87,6 +87,7 @@ test("absent, incomplete, duplicate, malformed, incompatible, wrong-owner and pr
   const record = read([note]);
   assert.ok(record);
   assert.throws(() => record.replace({ comparisonDays: 0 }));
+  assert.throws(() => record.replace({ comparisonDays: 35 }));
   assert.throws(() => record.replace(JSON.parse('{"unauthorized":1}')));
 });
 test("uncertain response is read back exactly once without a blind retry", async () => {

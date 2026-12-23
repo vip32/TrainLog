@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { metrics, weekReport } from "../application/week";
+import { metrics, periodLabels, weekReport } from "../application/week";
 import { dateOf } from "../domain/calendar";
 import { groups, type Season as Span, seasons } from "../domain/performance";
 import { dayText, display, distance, duration, elevation, Info } from "../ui/elements";
@@ -232,10 +232,10 @@ function SeasonReports({
           </h2>
           <div className="report-actions">
             <Switch
-              options={["weekly", "biweekly", "monthly"] as const}
+              options={["weekly", "fortnight", "monthly"] as const}
               value={mode}
               name="Trend period"
-              label={(s) => s[0]?.toUpperCase() + s.slice(1)}
+              label={(s) => periodLabels[s]}
               onChange={(trend) => {
                 select("");
                 update({ trend });

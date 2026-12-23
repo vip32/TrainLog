@@ -184,8 +184,8 @@ async function race(browser, conditional = false) {
   const settings = JSON.parse(body.split("\n")[1]);
   assert.equal(writes, conditional ? 3 : 2);
   if (conditional)
-    assert.deepEqual(settings, { version: 1, comparisonDays: 21, period: "monthly" });
-  else assert.notEqual(settings.comparisonDays === 21, settings.period === "monthly");
+    assert.deepEqual(settings, { version: 1, comparisonDays: 30, period: "monthly" });
+  else assert.notEqual(settings.comparisonDays === 30, settings.period === "monthly");
   await Promise.all(pages.map((page) => page.context().close()));
   console.log(
     conditional
@@ -231,7 +231,7 @@ async function recovery(browser) {
   const c = await start();
   for (const p of [a, b, c]) {
     await p.click("#recover");
-    await wait(p, "21/monthly/true");
+    await wait(p, "30/monthly/true");
   }
   online = false;
   await a.click("#days");
@@ -239,12 +239,12 @@ async function recovery(browser) {
   online = true;
   access = "read";
   await b.click("#recover");
-  await wait(b, "21/monthly/true");
+  await wait(b, "30/monthly/true");
   // A denied write may be ambiguous. Verify the unchanged snapshot before continuing.
   await b.click("#reset");
   await wait(b, "review");
   await b.click("#recover");
-  await wait(b, "21/monthly/true");
+  await wait(b, "30/monthly/true");
   access = "revoked";
   await b.click("#month");
   await wait(b, "Rejected");
@@ -253,22 +253,22 @@ async function recovery(browser) {
   access = "full";
   const original = description;
   owner = "second";
-  description = original.replace("21", "56").replace("monthly", "biweekly");
+  description = original.replace("30", "90").replace("monthly", "fortnight");
   await c.click("#recover");
   await wait(c, "Rejected");
   await c.click("#switch");
   await wait(c, "second");
   await c.click("#recover");
-  await wait(c, "56/biweekly/true");
+  await wait(c, "90/fortnight/true");
   await c.click("#switch");
   await wait(c, "fixture");
   assert.equal(writes, 2);
   owner = "fixture";
   description = original;
   await c.click("#recover");
-  await wait(c, "21/monthly/true");
+  await wait(c, "30/monthly/true");
   await a.click("#recover");
-  await wait(a, "21/monthly/true");
+  await wait(a, "30/monthly/true");
   await c.evaluate(() => {
     let checks = 0;
     Object.defineProperty(navigator.storage, "estimate", {

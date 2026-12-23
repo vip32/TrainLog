@@ -1,6 +1,11 @@
 import type { PeriodMode } from "../domain/calendarWeek";
 import type { SportFilter } from "../domain/training";
 import { type Activity, summarize } from "../domain/week";
+export const periodLabels: Record<PeriodMode, string> = {
+  weekly: "Weekly",
+  fortnight: "Fortnight",
+  monthly: "Monthly",
+};
 export const dayRanges = [7, 30, 42, 90, 180, 365];
 export const themes = ["Alpine", "Ocean", "Iris", "Ember"] as const;
 export const appearances = ["System", "Light", "Dark"] as const;

@@ -41,7 +41,7 @@ function validateSearch(input: Record<string, unknown>): View {
   result.theme = themes.find((v) => v === input.theme);
   result.appearance = appearances.find((v) => v === input.appearance);
   if (sport === "Cycling" || sport === "Running") result.sport = sport;
-  if (period === "monthly" || period === "biweekly") result.period = period;
+  if (period === "monthly" || period === "fortnight") result.period = period;
   if (typeof first === "number" && Number.isInteger(first) && first >= 0 && first <= 6)
     result.first = first;
   if (
@@ -68,7 +68,7 @@ function validateSearch(input: Record<string, unknown>): View {
       result[field] = String(key);
     if (typeof key === "string" && /^(s[\w-]{1,60}|\d{4})$/.test(key)) result[field] = key;
   }
-  if (input.trend === "weekly" || input.trend === "biweekly" || input.trend === "monthly")
+  if (input.trend === "weekly" || input.trend === "fortnight" || input.trend === "monthly")
     result.trend = input.trend;
   result.metric = metrics.find((m) => m === input.metric);
   result.compare = metrics.find((m) => m === input.compare);

@@ -1,7 +1,7 @@
 const DAY = 86400000;
 
 // Treat calendar dates as labels. Only the initial "today" uses the browser clock.
-export type PeriodMode = "weekly" | "biweekly" | "monthly";
+export type PeriodMode = "weekly" | "fortnight" | "monthly";
 const iso = (day: number) => new Date(day).toISOString().slice(0, 10);
 function bounds(mode: PeriodMode, first: number, offset: number, today: number) {
   if (!Number.isInteger(first) || first < 0 || first > 6 || !Number.isInteger(offset))
@@ -14,7 +14,7 @@ function bounds(mode: PeriodMode, first: number, offset: number, today: number) 
   }
   // Match V1's Jan 4 anchor, including when a calendar year has 53 weeks.
   const anchor = Date.UTC(2026, 0, 4) - ((7 - first) % 7) * DAY;
-  const length = (mode === "biweekly" ? 14 : 7) * DAY;
+  const length = (mode === "fortnight" ? 14 : 7) * DAY;
   const start = anchor + (Math.floor((today - anchor) / length) + offset) * length;
   return { start, end: start + length };
 }

@@ -5,17 +5,17 @@ import { classifySport, trainingReport, zoneReport } from "../src/domain/trainin
 
 test("Local periods stay stable across week 53, DST and leap months", () => {
   const jan = new Date(2027, 0, 1, 1);
-  const pair = period("biweekly", 1, 0, jan);
+  const pair = period("fortnight", 1, 0, jan);
   assert.equal(pair.days.length, 14);
   assert.ok(pair.days.includes("2026-12-31") && pair.days.includes("2027-01-01"));
   assert.equal(
-    period("biweekly", 1, 1, jan).oldest,
-    period("biweekly", 1, 0, new Date(2027, 0, 15)).oldest,
+    period("fortnight", 1, 1, jan).oldest,
+    period("fortnight", 1, 0, new Date(2027, 0, 15)).oldest,
   );
   assert.equal(period("weekly", 0, 0, new Date(2026, 2, 30)).oldest, "2026-03-29");
   assert.equal(period("monthly", 1, -1, new Date(2024, 2, 31)).days.length, 29);
   assert.equal(offsetFor("monthly", 1, "2026-12-31", jan), -1);
-  assert.equal(offsetFor("biweekly", 1, pair.oldest, jan), 0);
+  assert.equal(offsetFor("fortnight", 1, pair.oldest, jan), 0);
   assert.throws(() => offsetFor("weekly", 1, "2026-02-31", jan));
 });
 test("Measured zone coverage excludes overlapping sweet spot time and keeps native Z7", () => {

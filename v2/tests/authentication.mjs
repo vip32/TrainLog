@@ -547,8 +547,9 @@ async function dashboard(browser) {
   await loaded(page);
   await link("Settings");
   await choose("First day of week", "0");
-  await choose("Training period", "biweekly");
+  await choose("Training period", { label: "Fortnight" });
   await choose("Auto-refresh", "10");
+  assert.equal(new URLSearchParams(page.url().split("?").at(-1)).get("period"), "fortnight");
   await snap("settings-mobile");
   await fits();
   await link("Overview");
@@ -692,6 +693,8 @@ async function dashboard(browser) {
   // reconciliation before changing to a season inside its cached date range.
   await page.getByText("66.1 km", { exact: true }).first().waitFor();
   await choose("Calendar year or training season", "s100");
+  await click(page, "Fortnight");
+  await page.getByRole("heading", { name: /Fortnights/ }).waitFor();
   await click(page, "Monthly");
   await page.getByRole("heading", { name: /Months/ }).waitFor();
   await page.getByText("66.1 km", { exact: true }).first().waitFor();

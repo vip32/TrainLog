@@ -50,7 +50,7 @@ export function groups(range: Dates, rows: Activity[], mode: PeriodMode, first: 
   const result = [];
   let oldest = range.oldest;
   const anchor = weekStart("2026-01-04", first);
-  const length = mode === "biweekly" ? 14 : 7;
+  const length = mode === "fortnight" ? 14 : 7;
   while (oldest <= range.newest) {
     const next =
       mode === "monthly"
