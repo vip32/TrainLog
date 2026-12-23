@@ -225,6 +225,7 @@ export function normalizeRange(input: unknown, range: Range) {
   return { rows: [...seen.values()], skipped, hidden };
 }
 export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
+  const indexes = new Map(week.days.map((d, i) => [d, i]));
   return rows
     .map(({ date, id, name, sport, minutes, load, type, metrics, start }) => ({
       id,
@@ -232,10 +233,16 @@ export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
       sport,
       minutes,
       load,
-      day: week.days.indexOf(date),
+      day: indexes.get(date) ?? -1,
       discipline: type ? classifySport(type).discipline : undefined,
       distanceMetres: metrics?.distance,
       start,
+      temperature: metrics?.average_temp ?? metrics?.average_weather_temp,
+      indoor: !!metrics?.trainer || type === "VirtualRide" || type === "VirtualRun",
+      paired: metrics?.paired_event_id ? String(metrics.paired_event_id) : undefined,
+      decoupling: metrics?.decoupling,
+      ignorePace: !!(metrics?.ignore_pace || metrics?.ignore_velocity),
+      paceZones: metrics?.ignore_pace || metrics?.ignore_velocity ? null : metrics?.pace_zone_times,
       elevation: metrics?.total_elevation_gain,
       profile: skyline(metrics?.skyline_chart_bytes, {
         power: metrics?.icu_ignore_power,

@@ -36,7 +36,7 @@ export function Trace({
             left: `${x / 10}%`,
             top: `${y}%`,
             color,
-            background: value == null ? "var(--surface)" : color,
+            background: dash ? "transparent" : value == null ? "var(--surface)" : color,
           }}
         />,
       );

@@ -33,7 +33,7 @@ export function Header({ label, children }: { label: string; children?: ReactNod
     </header>
   );
 }
-function Types({ rows, mi }: { rows: readonly Activity[]; mi: boolean }) {
+export function Types({ rows, mi }: { rows: readonly Activity[]; mi: boolean }) {
   const totals = new Map<string, number>();
   const recorded = new Set<string>();
   const byDistance = rows.some((a) => (a.distanceMetres ?? 0) > 0);
@@ -116,16 +116,18 @@ const columns: [SortKey, string][] = [
   ["heartRate", "Heart rate"],
   ["load", "Load"],
 ];
-function ActivityTable({
+export function ActivityTable({
   rows,
   dates,
   mi,
+  feet = mi,
   open,
   search,
 }: {
   rows: readonly Activity[];
   dates: string[];
   mi: boolean;
+  feet?: boolean;
   open?: (id: string) => void;
   search: boolean;
 }) {
@@ -243,7 +245,7 @@ function ActivityTable({
                   </td>
                   <td>{distance(a.distanceMetres, mi)}</td>
                   <td>{time(a.minutes)}</td>
-                  <td>{elevation(a.elevation, mi)}</td>
+                  <td>{elevation(a.elevation, feet)}</td>
                   <td>{display(a.watts, "W")}</td>
                   <td>{display(a.heartRate, "bpm")}</td>
                   <td>{display(a.load)}</td>
@@ -262,15 +264,15 @@ export function TrainingWeek({
   dates,
   listOnly = false,
   mi = false,
+  feet = mi,
 }: {
   report: WeekReport;
   dates?: string[];
   listOnly?: boolean;
   mi?: boolean;
+  feet?: boolean;
   open?: (id: string) => void;
 }) {
-  const count = w.activities.length;
-  const coverage = (n: number) => (count ? `${n} of ${count} recorded` : "No records");
   const max = Math.max(1, ...w.days);
   const [picked, pick] = useState<number | null>(null);
   const dense = w.days.length > 7;
@@ -294,36 +296,7 @@ export function TrainingWeek({
     ) ?? labels;
   return (
     <>
-      <dl className="stats">
-        <Stat
-          icon="distance"
-          title="Distance"
-          value={distance(w.distance.value, mi)}
-          note={coverage(w.distance.measured)}
-        >
-          Sum of recorded activity distances. Missing distances are excluded.
-        </Stat>
-        <Stat
-          icon="time"
-          title="Moving time"
-          value={time(w.minutes)}
-          note={`${count} ${count === 1 ? "activity" : "activities"}`}
-        >
-          Total moving time in the selected sport and reporting period. Paused time is excluded.
-        </Stat>
-        <Stat
-          icon="climb"
-          title="Elevation gain"
-          value={elevation(w.elevation.value, mi)}
-          note={coverage(w.elevation.measured)}
-        >
-          Sum of recorded ascent. Activities without elevation do not add to the total.
-        </Stat>
-        <Stat icon="load" title="Training load" value={display(w.load)} note={coverage(w.measured)}>
-          Sum of reported loads for this selection. An activity without a load is left out. A
-          measured zero counts.
-        </Stat>
-      </dl>
+      <TotalCards w={w} mi={mi} feet={feet} />
       {!listOnly && (
         <div className={dense ? "panels extended" : "panels"}>
           <section>
@@ -374,7 +347,14 @@ export function TrainingWeek({
         </div>
       )}
       {dates ? (
-        <ActivityTable dates={dates} rows={w.activities} open={open} search={listOnly} mi={mi} />
+        <ActivityTable
+          dates={dates}
+          rows={w.activities}
+          open={open}
+          search={listOnly}
+          mi={mi}
+          feet={feet}
+        />
       ) : (
         <ul>
           {w.activities.map((a) => (
@@ -383,5 +363,41 @@ export function TrainingWeek({
         </ul>
       )}
     </>
+  );
+}
+export function TotalCards({ w, mi, feet }: { w: WeekReport; mi: boolean; feet: boolean }) {
+  const count = w.activities.length;
+  const coverage = (n: number) => (count ? `${n} of ${count} recorded` : "No records");
+  return (
+    <dl className="stats">
+      <Stat
+        icon="distance"
+        title="Distance"
+        value={distance(w.distance.value, mi)}
+        note={coverage(w.distance.measured)}
+      >
+        Sum of recorded activity distances. Missing distances are excluded.
+      </Stat>
+      <Stat
+        icon="time"
+        title="Moving time"
+        value={time(w.minutes)}
+        note={`${count} ${count === 1 ? "activity" : "activities"}`}
+      >
+        Total moving time in the selected sport and reporting period. Paused time is excluded.
+      </Stat>
+      <Stat
+        icon="climb"
+        title="Elevation gain"
+        value={elevation(w.elevation.value, feet)}
+        note={coverage(w.elevation.measured)}
+      >
+        Sum of recorded ascent. Activities without elevation do not add to the total.
+      </Stat>
+      <Stat icon="load" title="Training load" value={display(w.load)} note={coverage(w.measured)}>
+        Sum of reported loads for this selection. An activity without a load is left out. A measured
+        zero counts.
+      </Stat>
+    </dl>
   );
 }

@@ -257,6 +257,8 @@ export function ActivityDetail({
   name,
   activity,
   mi,
+  feet,
+  fahrenheit,
   close,
 }: Props & {
   id: string;
@@ -264,6 +266,8 @@ export function ActivityDetail({
   name: string;
   activity: Activity;
   mi: boolean;
+  feet?: boolean;
+  fahrenheit?: boolean;
   close: () => void;
 }) {
   const [result, setResult] = useState<Detail>();
@@ -287,7 +291,13 @@ export function ActivityDetail({
       <p>
         {dayText(date)} {date.slice(0, 4)} · {activity.sport} · {activity.discipline}
       </p>
-      <ActivityAnalysis activity={activity} detail={result} mi={mi} />
+      <ActivityAnalysis
+        activity={activity}
+        detail={result}
+        mi={mi}
+        feet={feet}
+        fahrenheit={fahrenheit}
+      />
       {!result && <p>{error ? "Activity details unavailable." : "Loading activity details…"}</p>}
     </Modal>
   );

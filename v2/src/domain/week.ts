@@ -11,6 +11,12 @@ export type Activity = {
   discipline?: string;
   distanceMetres?: number | null;
   start?: string;
+  paceZones?: readonly (number | null)[] | null;
+  ignorePace?: boolean;
+  temperature?: number | null;
+  indoor?: boolean;
+  decoupling?: number | null;
+  paired?: string;
   elevation?: number | null;
   watts?: number | null;
   heartRate?: number | null;

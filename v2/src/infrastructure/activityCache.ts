@@ -36,7 +36,13 @@ function invalidated(old: Day[], next: Map<string, Day>) {
       else changes.set(item.id, "changed");
     }
   return changes.size
-    ? ["power", "pace", ...[...changes.keys()].flatMap((id) => [`detail:${id}`, `streams:${id}`])]
+    ? [
+        "power",
+        "pace",
+        "power:window",
+        "pace:window",
+        ...[...changes.keys()].flatMap((id) => [`detail:${id}`, `streams:${id}`]),
+      ]
     : [];
 }
 const daySchema = z

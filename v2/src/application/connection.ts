@@ -1,5 +1,7 @@
+import type { CalendarEntry, Dates } from "../domain/calendar";
 import type { CalendarWeek } from "../domain/calendarWeek";
 import type { Reading } from "../domain/fitness";
+import type { Curves } from "../domain/performance";
 import type { Samples } from "../domain/sensors";
 import type { Activity } from "../domain/week";
 
@@ -62,7 +64,21 @@ export type Wellness = {
   stale?: boolean;
   unavailable?: boolean;
 };
+export type Data<T> = { value: T; stale?: boolean; partial?: boolean };
 export interface History {
+  records(range: Dates, signal: AbortSignal, force: boolean): Promise<Data<Activity[]>>;
+  calendar(
+    kind: "events" | "seasons",
+    range: Dates,
+    signal: AbortSignal,
+    force: boolean,
+  ): Promise<Data<CalendarEntry[]>>;
+  efforts(
+    kind: "power" | "pace",
+    range: Dates,
+    signal: AbortSignal,
+    force: boolean,
+  ): Promise<Data<Curves>>;
   wellness(start: string, end: string, signal: AbortSignal, force: boolean): Promise<Wellness>;
   readonly excluded: string[];
   status(): Promise<Progress | undefined>;

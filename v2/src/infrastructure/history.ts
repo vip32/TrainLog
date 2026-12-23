@@ -1,5 +1,6 @@
 import type { History, Policy, Progress } from "../application/connection";
-import { calendarWeek } from "../domain/calendarWeek";
+import { earlier, later } from "../domain/calendar";
+import { calendarWeek, rollingRange } from "../domain/calendarWeek";
 import {
   AccessDenied,
   type ActivityAuth,
@@ -7,10 +8,18 @@ import {
   type Range,
   ReadFailure,
   type Summary,
+  toWeek,
   Unavailable,
 } from "./activities";
 import type { ActivityCache } from "./activityCache";
-import { excludedResources, type IndexRow, type Kind, readIndex, readResource } from "./resources";
+import {
+  excludedResources,
+  type IndexRow,
+  type Kind,
+  type Resource,
+  readIndex,
+  readResource,
+} from "./resources";
 
 type Task = { kind: Kind | "activities"; range: Range; id?: string; label: string };
 const recent = (today: string) =>
@@ -132,6 +141,39 @@ export function createHistory(
     for (const fn of listeners) fn();
   };
   cache.onPause = () => controller?.abort();
+  async function windowData<K extends "events" | "seasons" | "power" | "pace">(
+    kind: K,
+    range: Range,
+    requestSignal: AbortSignal,
+    force: boolean,
+  ) {
+    const signal = AbortSignal.any([requestSignal, stop]);
+    if (excluded.includes(kind)) throw new Unavailable("forbidden");
+    const candidates = await Promise.all([
+      cache.resource(kind),
+      cache.resource(kind, undefined, true),
+    ]);
+    const saved = candidates
+      .filter((r) => r && r.range.oldest <= range.oldest && r.range.newest >= range.newest)
+      .sort((a, b) => (b?.checkedAt ?? 0) - (a?.checkedAt ?? 0))[0];
+    signal.throwIfAborted();
+    if (saved && !force && Date.now() - saved.checkedAt < 60000) return { value: saved.value };
+    try {
+      const athlete = owner();
+      if (!athlete) throw new ReadFailure("offline");
+      return await execute(signal, async () => {
+        const result = await readResource(auth, athlete, kind, range, signal);
+        await cache.save(signal, undefined, { ...result, key: kind + ":window" });
+        return { value: result.value as Resource<K> };
+      });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof Unavailable && error.reason === "forbidden")
+        await cache.restrict([kind], signal);
+      if (!saved || error instanceof AccessDenied || error instanceof Unavailable) throw error;
+      return { value: saved.value, stale: true };
+    }
+  }
   async function run(policy?: Policy) {
     const athlete = owner();
     if (!athlete || controller || stop.aborted) return;
@@ -313,6 +355,78 @@ export function createHistory(
       return () => {
         listeners.delete(fn);
       };
+    },
+    calendar: windowData,
+    efforts: windowData,
+    async records(range, requestSignal, force) {
+      const signal = AbortSignal.any([requestSignal, stop]);
+      const rows = new Map<string, Summary>();
+      let stale = false,
+        partial = false;
+      const today = calendarWeek().today;
+      let first = range.oldest;
+      if (first === "1900-01-01" && range.newest === today) {
+        const status = await cache.status();
+        if (
+          status?.status === "complete" &&
+          ["Complete", "Balanced"].includes(status.policy.profile) &&
+          status.checkedOn === today &&
+          !force
+        ) {
+          first = (await cache.earliest()) ?? today;
+        } else {
+          const index = await execute(signal, () => readIndex(auth, range, signal));
+          partial = index.hidden > 0;
+          first = index.rows.reduce(
+            (d, r) => (r.start_date_local < d ? r.start_date_local.slice(0, 10) : d),
+            today,
+          );
+        }
+      }
+      for (let year = Number(range.newest.slice(0, 4)); year >= Number(first.slice(0, 4)); year--) {
+        signal.throwIfAborted();
+        const oldest = later(first, year + "-01-01"),
+          newest = earlier(range.newest, year + "-12-31");
+        if (newest < oldest) continue;
+        const bounds = { oldest, newest };
+        const saved = await cache.read(bounds);
+        let batch = saved;
+        if (
+          !saved ||
+          saved.partial ||
+          force ||
+          Date.now() - saved.checkedAt > (newest < today ? 86400000 : 60000)
+        ) {
+          try {
+            if (!owner()) throw new ReadFailure("offline");
+            batch = await execute(signal, async () => {
+              const result = await fetchRange(auth, bounds, signal);
+              if (result.skipped && saved && !saved.partial) throw new ReadFailure("partial");
+              const next = {
+                rows: result.rows,
+                checkedAt: Date.now(),
+                partial: result.skipped > 0,
+              };
+              if (!next.partial) await cache.replace(bounds, next, signal);
+              return next;
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!saved || error instanceof AccessDenied || error instanceof Unavailable)
+              throw error;
+            stale = true;
+          }
+        }
+        if (!batch) throw new ReadFailure("partial");
+        partial ||= !!batch.partial;
+        for (const row of batch.rows) if (!rows.has(row.id)) rows.set(row.id, row);
+      }
+      const days = rollingRange(
+        today,
+        range.newest,
+        1 + (Date.parse(range.newest) - Date.parse(first)) / 86400000,
+      );
+      return { value: toWeek([...rows.values()], days), stale, partial };
     },
     async wellness(oldest, newest, requestSignal, force) {
       const athlete = owner();

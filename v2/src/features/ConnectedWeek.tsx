@@ -9,10 +9,14 @@ import {
   rollingRange,
 } from "../domain/calendarWeek";
 import { trainingReport } from "../domain/training";
-import { Icon } from "../ui/elements";
+import type { Activity } from "../domain/week";
+import { Icon, Info } from "../ui/elements";
 import { ZoneStrip } from "./ActivityAnalysis";
 import { Fitness } from "./Fitness";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
+import { Insights } from "./Insights";
+import { Planning } from "./Planning";
+import { Season } from "./Season";
 import { Header, TrainingWeek } from "./TrainingWeek";
 
 function problemText(error: Problem) {
@@ -41,7 +45,7 @@ export function ConnectedWeek({
   update,
 }: {
   session: Connection;
-  page: "Overview" | "Activities" | "Settings" | "Fitness";
+  page: "Overview" | "Activities" | "Settings" | "Fitness" | "Season" | "Insights" | "Planning";
   navigation: ReactNode;
   view: View;
   update: (patch: View) => void;
@@ -50,7 +54,10 @@ export function ConnectedWeek({
   const { period: mode = "weekly", first = 1, sport = "All", date } = view;
   const unit = mode === "monthly" ? "month" : mode === "biweekly" ? "fortnight" : "week";
   const [clock, setClock] = useState(() => new Date());
-  const offset = date ? offsetFor(mode, first, date, clock) : 0;
+  const planning = page === "Planning";
+  const selectedDate = planning ? (view.planDate ?? date) : date;
+  const offset = selectedDate ? offsetFor(mode, first, selectedDate, clock) : 0;
+  const feet = view.height ? view.height === "ft" : view.units === "mi";
   const fitness = page === "Fitness",
     span = view.span ?? 42,
     through = view.through;
@@ -61,17 +68,21 @@ export function ConnectedWeek({
   const [refreshId, refreshNow] = useState(0);
   const lastRefresh = useRef(0);
   const select = (value: number) =>
-    update({ date: value === 0 ? undefined : period(mode, first, value, clock).oldest });
+    update(
+      planning
+        ? { planDate: value === 0 ? week.today : period(mode, first, value, clock).oldest }
+        : { date: value === 0 ? undefined : period(mode, first, value, clock).oldest },
+    );
   const [data, setData] = useState<(Snapshot & { start: string }) | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [background, setBackground] = useState("");
   const [changed, setChanged] = useState(false);
   const [busy, setBusy] = useState(true);
-  const [minutes, setMinutes] = useState(5);
+  const minutes = view.refresh ?? 5;
   const [leaving, setLeaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [usage, setUsage] = useState("");
-  const [detail, setDetail] = useState("");
+  const [detail, setDetail] = useState<string | Activity>("");
   const rangeKey = `${week.oldest}/${week.newest}`;
   const active = data?.start === rangeKey ? data : null;
   const report = active
@@ -88,7 +99,8 @@ export function ConnectedWeek({
     };
   }, [theme, appearance]);
 
-  const focused = report?.activities.find((a) => a.id === detail);
+  const focused =
+    typeof detail === "object" ? detail : report?.activities.find((a) => a.id === detail);
   useEffect(() => {
     if (!expanded || leaving || !active) return;
     let cancelled = false;
@@ -189,20 +201,21 @@ export function ConnectedWeek({
         if (!signal.aborted) {
           setBusy(false);
           const wait = next ? Math.max(1000, next - Date.now()) : minutes * 60000;
-          timer = window.setTimeout(
-            () => {
-              if (!document.hidden) void refresh(false);
-            },
-            Math.min(wait, 2147483647),
-          );
+          if (minutes)
+            timer = window.setTimeout(
+              () => {
+                if (!document.hidden) void refresh(false);
+              },
+              Math.min(wait, 2147483647),
+            );
         }
       }
     }
     const visible = () => {
-      if (!document.hidden) void refresh(false);
+      if (minutes && !document.hidden) void refresh(false);
     };
     const online = () => {
-      void refresh(true);
+      if (minutes) void refresh(true);
     };
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", online);
@@ -225,6 +238,31 @@ export function ConnectedWeek({
         <p role="status">Disconnecting…</p>
       </main>
     );
+  const pageProps = {
+    session,
+    week,
+    view,
+    update,
+    exit,
+    checked: active?.checkedAt ?? 0,
+    refresh: refreshId,
+    activities: active?.activities ?? [],
+    open: setDetail,
+    partial: !!active?.skipped || !!active?.warning || !!problem,
+  };
+  const refreshChoice = (
+    <label>
+      Auto-refresh{" "}
+      <select value={minutes} onChange={(event) => update({ refresh: Number(event.target.value) })}>
+        <option value={0}>Off</option>
+        {[1, 5, 10].map((n) => (
+          <option key={n} value={n}>
+            {n} min
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   const stamp = active ? new Date(active.checkedAt).toLocaleString() : null;
   const heading =
     page === "Overview"
@@ -255,8 +293,8 @@ export function ConnectedWeek({
               }
             >
               <option value="All">All sports</option>
-              <option>Cycling</option>
-              <option>Running</option>
+              {view.enabled !== "Running" && <option>Cycling</option>}
+              {view.enabled !== "Cycling" && <option>Running</option>}
             </select>
           )}
           <button
@@ -286,12 +324,12 @@ export function ConnectedWeek({
               ? "All sports · Daily wellness"
               : page === "Overview"
                 ? periodCaption(mode, week.oldest, first)
-                : page === "Settings"
+                : page === "Settings" || page === "Season"
                   ? "TrainLog"
                   : week.label}
           </p>
           <h1 aria-label={page === "Overview" ? `Training ${unit}` : page}>{heading}</h1>
-          {fitness ? (
+          {page === "Season" || page === "Settings" ? null : fitness ? (
             <div className="hero-controls">
               <label className="through">
                 Through{" "}
@@ -328,7 +366,7 @@ export function ConnectedWeek({
                 <button
                   type="button"
                   aria-label={`Next ${unit}`}
-                  disabled={!offset}
+                  disabled={planning ? week.newest >= "2099-12-31" : !offset}
                   onClick={() => select(offset + 1)}
                 >
                   <Icon name="next" />
@@ -346,7 +384,9 @@ export function ConnectedWeek({
               <select
                 aria-label="Reporting period"
                 value={mode}
-                onChange={(e) => update({ period: e.target.value as View["period"] })}
+                onChange={(e) =>
+                  update({ period: e.target.value as View["period"], trend: undefined })
+                }
               >
                 <option value="weekly">Weekly</option>
                 <option value="biweekly">Biweekly</option>
@@ -357,11 +397,15 @@ export function ConnectedWeek({
                 <input
                   type="date"
                   min="1900-01-01"
-                  max={week.today}
-                  value={date ?? week.today}
+                  max={planning ? "2099-12-31" : week.today}
+                  value={selectedDate ?? week.today}
                   onChange={(e) => {
                     if (e.target.value && e.target.validity.valid)
-                      update({ date: e.target.value === week.today ? undefined : e.target.value });
+                      update(
+                        planning
+                          ? { planDate: e.target.value }
+                          : { date: e.target.value === week.today ? undefined : e.target.value },
+                      );
                   }}
                 />
               </label>
@@ -393,6 +437,81 @@ export function ConnectedWeek({
               yet.
             </p>
             <div className="settings-grid">
+              {refreshChoice}
+              <label>
+                Training period
+                <select
+                  value={mode}
+                  onChange={(e) =>
+                    update({ period: e.target.value as View["period"], trend: undefined })
+                  }
+                >
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Biweekly</option>
+                  <option value="monthly">Monthly</option>
+                </select>
+              </label>
+              <label>
+                Enabled sports
+                <select
+                  value={view.enabled ?? "Both"}
+                  onChange={(e) => {
+                    const enabled =
+                      e.target.value === "Both" ? undefined : (e.target.value as View["enabled"]);
+                    update({ enabled, sport: enabled ?? view.sport });
+                  }}
+                >
+                  <option value="Both">Cycling and Running</option>
+                  <option>Cycling</option>
+                  <option>Running</option>
+                </select>
+              </label>
+              <div>
+                <div className="label">
+                  Comparison period{" "}
+                  <Info title="Comparison period">
+                    Choose 7 to 365 days for the aerobic benchmark and prior best efforts. The
+                    default is 42 days. This doesn’t change your fitness model.
+                  </Info>
+                </div>
+                <input
+                  key={view.lookback ?? 42}
+                  aria-label="Comparison days"
+                  type="number"
+                  min={7}
+                  max={365}
+                  defaultValue={view.lookback ?? 42}
+                  onBlur={(e) => {
+                    if (e.target.value && e.target.validity.valid)
+                      update({ lookback: e.target.valueAsNumber });
+                    else e.target.value = String(view.lookback ?? 42);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                />{" "}
+                days
+              </div>
+              <label>
+                Elevation
+                <select
+                  value={feet ? "ft" : "m"}
+                  onChange={(e) => update({ height: e.target.value as View["height"] })}
+                >
+                  <option value="m">Metres</option>
+                  <option value="ft">Feet</option>
+                </select>
+              </label>
+              <label>
+                Temperature
+                <select
+                  value={view.fahrenheit ? "F" : "C"}
+                  onChange={(e) => update({ fahrenheit: e.target.value === "F" || undefined })}
+                >
+                  <option value="C">Celsius · °C</option>
+                  <option value="F">Fahrenheit · °F</option>
+                </select>
+              </label>
               <label>
                 Distance units
                 <select
@@ -471,7 +590,13 @@ export function ConnectedWeek({
                 Check the original durations. Totals include them as recorded.
               </p>
             )}
-            {fitness ? (
+            {page === "Season" ? (
+              <Season {...pageProps} />
+            ) : page === "Insights" ? (
+              <Insights {...pageProps} />
+            ) : planning ? (
+              <Planning {...pageProps} />
+            ) : fitness ? (
               <Fitness
                 key={rangeKey}
                 dates={week.days}
@@ -485,6 +610,7 @@ export function ConnectedWeek({
               />
             ) : (
               <TrainingWeek
+                feet={feet}
                 mi={view.units === "mi"}
                 key={rangeKey}
                 report={report}
@@ -534,7 +660,9 @@ export function ConnectedWeek({
                 history={session.history}
                 exit={exit}
                 id={focused.id}
-                date={week.days[focused.day] ?? week.oldest}
+                feet={feet}
+                fahrenheit={view.fahrenheit}
+                date={focused.start?.slice(0, 10) ?? week.days[focused.day] ?? week.oldest}
                 name={focused.name}
                 activity={focused}
                 mi={view.units === "mi"}
@@ -557,16 +685,7 @@ export function ConnectedWeek({
               </button>
               {stamp && ` · Checked ${stamp}`}
             </div>
-            <label>
-              Auto-refresh{" "}
-              <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
-                {[1, 5, 10].map((n) => (
-                  <option key={n} value={n}>
-                    {n} min
-                  </option>
-                ))}
-              </select>
-            </label>
+            {page !== "Settings" && refreshChoice}
           </div>
           {expanded && active && (
             <p className="cache-info">

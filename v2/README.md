@@ -34,7 +34,13 @@ Select **Cache training data on this device** alone to sign in again each time w
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
-Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, jump to a date, then switch between all sports, Cycling and Running. Activities opens the same period as a searchable, sortable list. Settings includes week start, distance units, theme and appearance. The address retains these choices on reload. Shared preference writes remain disabled.
+Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, jump to a date, then switch between all sports, Cycling and Running. Activities opens the same period as a searchable, sortable list. Settings includes enabled sports, training period, first day of week, comparison days, independent distance and elevation units, temperature, theme, appearance and automatic refresh. The address retains these choices on reload. Shared preference writes remain disabled.
+
+**Season** opens on the current year. Pick a native training season or calendar year and a comparison. Weekly, biweekly and monthly Trend groups also drive the totals table. Select a bar or period to inspect individual activities. Without calendar access, calendar years are still available.
+
+**Insights** groups Review, Endurance, Intensity, Recovery and Performance. The comparison window is 7–365 days and defaults to 42. Performance uses cycling power or running speed. Select Running for running benchmarks. Choose the previous full period, calendar or season to date, or all recorded history. All time includes the selected period and can request older activity summaries on demand. Other comparisons stop before that period. Select an effort to open the corresponding activity. Recovery always includes all sports.
+
+**Planning** shows native targets, optional phases, workouts and target progress. Native weeks stay Monday–Sunday. Partial weeks show an estimate and count only activities on the targeted dates in the matching sport. Preview a phase or weekly targets without saving. The draft disappears on close. Remote changes remain disabled pending safe concurrent updates.
 
 Fitness uses daily wellness readings across all sports. Select a range from 7 to 365 days and an end date. Inspect a day with the chart, keyboard or day controls to see its activities and change in fatigue. Form uses unrounded fitness minus fatigue. Missing readings leave gaps. Refreshing this view uses a separate window in the device cache so it cannot overwrite a full historical wellness sync.
 
@@ -44,7 +50,7 @@ The V2 build embeds the original [cycling and running artwork](../peaks.svg) fro
 
 Training coverage shows load across all sports alongside the filtered totals. Coverage compares recorded zone time to moving time. The Z1–Z2 share uses measured time only. Cycling power excludes overlapping sweet spot time. Use the slider under longer charts to inspect a day by touch or keyboard.
 
-TrainLog checks recent history in the background. Choose 1, 5 or 10 minutes for automatic refresh. This setting lasts for the session until shared settings are available. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete result. Clearing browser data never deletes records at the provider.
+TrainLog checks recent history in the background. Choose Off, 1, 5 or 10 minutes for automatic refresh. This choice stays in the link. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete result. Clearing browser data never deletes records at the provider.
 
 ## History sync
 

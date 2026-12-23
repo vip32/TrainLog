@@ -377,7 +377,11 @@ async function dashboard(browser) {
         },
       ],
     });
-  const link = (name) => page.getByRole("link", { name, exact: true }).click();
+  const link = async (name) => {
+    const a = page.getByRole("link", { name, exact: true });
+    if (!(await a.isVisible())) await click(page, "More");
+    await a.click();
+  };
   const choose = (label, value) =>
     page.getByRole("combobox", { name: label, exact: true }).selectOption(value);
   const fits = async () =>
@@ -519,8 +523,9 @@ async function dashboard(browser) {
   await loaded(page);
   await link("Settings");
   await choose("First day of week", "0");
-  await choose("Reporting period", "biweekly");
-  await page.getByRole("button", { name: "This fortnight" }).waitFor();
+  await choose("Training period", "biweekly");
+  await choose("Auto-refresh", "10");
+  await snap("settings-mobile");
   await fits();
   await link("Overview");
   await page.locator(".bars li").nth(13).waitFor();
@@ -545,6 +550,148 @@ async function dashboard(browser) {
   await page.getByRole("heading", { name: "Training week" }).waitFor();
   assert.equal(await page.getByLabel("Sport").inputValue(), "All");
   await loaded(page);
+  page.setDefaultTimeout(5000);
+  const markers = [
+    { id: 100, name: "Winter base", category: "SEASON_START", start_date_local: "2026-11-01" },
+  ];
+  const events = [
+    {
+      id: 101,
+      name: "Base",
+      category: "NOTE",
+      description: "TrainLog sport: cycling\nPower Z1-Z2: 80%",
+      start_date_local: "2026-11-01",
+      end_date_local: "2027-01-15",
+    },
+    {
+      id: 102,
+      name: "Weekly",
+      category: "TARGET",
+      type: "Ride",
+      start_date_local: "2026-12-21",
+      time_target: 7200,
+      load_target: 120,
+      distance_target: 50000,
+    },
+  ];
+  await page.context().route("**/athlete/0/events?**", (route) => {
+    assert.equal(route.request().method(), "GET");
+    return reply(
+      route,
+      new URL(route.request().url()).searchParams.has("category") ? markers : events,
+    );
+  });
+  await page.context().route("**/athlete/0/activity-power-curves?**", (route) =>
+    reply(route, {
+      secs: [1, 5, 30, 60, 300, 1200, 3600],
+      curves: [
+        { id: "test-ride", watts: [680, 577, 310, 235, 184, 166, 150] },
+        { id: "previous", watts: [755, 666, 310, 242, 202, 189, 177] },
+      ],
+    }),
+  );
+  await page.context().route("**/athlete/0/activities?**", (route) => {
+    const url = new URL(route.request().url());
+    const rows = [
+      {
+        id: "previous",
+        name: "Reference ride",
+        type: "GravelRide",
+        start_date_local: "2026-12-18T08:30:00",
+        distance: 33500,
+        moving_time: 4250,
+        icu_average_watts: 140,
+        average_heartrate: 128,
+        icu_training_load: 45,
+      },
+      {
+        id: "test-ride",
+        name: "Morning spin",
+        type: "GravelRide",
+        start_date_local: "2026-12-21T08:30:00",
+        distance: 32640,
+        moving_time: 4200,
+        icu_average_watts: 145,
+        average_heartrate: 126,
+        icu_training_load: 47,
+        icu_zone_times: [{ id: "Z2", secs: 2100 }],
+      },
+    ];
+    return reply(
+      route,
+      rows.filter(
+        (a) =>
+          a.start_date_local >= url.searchParams.get("oldest") &&
+          a.start_date_local <= url.searchParams.get("newest"),
+      ),
+    );
+  });
+  await link("Settings");
+  await choose("Theme", "Ocean");
+  await choose("Appearance", "Dark");
+  await choose("Sport", "Cycling");
+  await page.getByLabel("Comparison days").fill("35");
+  await page.getByLabel("Comparison days").press("Enter");
+  await link("Season");
+  await page
+    .getByRole("option", { name: /Winter base/ })
+    .first()
+    .waitFor({ state: "attached" });
+  // The earlier monthly fixture has no reference ride. Finish the yearly
+  // reconciliation before changing to a season inside its cached date range.
+  await page.getByText("66.1 km", { exact: true }).first().waitFor();
+  await choose("Training season", "s100");
+  await click(page, "Monthly");
+  await page.getByRole("heading", { name: /Months/ }).waitFor();
+  await page.getByText("66.1 km", { exact: true }).first().waitFor();
+  await snap("season-mobile");
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await snap("season");
+  await link("Insights");
+  await page.getByText(/1 comparable/).waitFor();
+  await snap("insights");
+  await click(page, "Performance");
+  await page.getByRole("button", { name: "35 days" }).waitFor();
+  await page.getByRole("button", { name: /755 W/ }).waitFor();
+  await snap("performance");
+  await click(page, "Last week");
+  await page.context().route("**/activity/previous?**", (route) =>
+    reply(route, {
+      id: "previous",
+      type: "GravelRide",
+      moving_time: 4250,
+      start_date_local: "2026-12-18T08:30:00",
+      icu_average_watts: 140,
+    }),
+  );
+  await page.context().route("**/activity/previous/streams?**", (route) => reply(route, []));
+  await page.getByRole("button", { name: /755 W/ }).click();
+  await page
+    .getByRole("dialog", { name: "Reference ride" })
+    .getByText("140 W", { exact: true })
+    .waitFor();
+  await click(page, "Close details");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap("performance-mobile");
+  await link("Planning");
+  await page.getByText("Base", { exact: true }).waitFor();
+  await snap("planning-mobile");
+  await page.setViewportSize({ width: 1280, height: 940 });
+  await snap("planning");
+  await click(page, "Preview a plan");
+  await page.getByLabel("Minutes per week").fill("90");
+  await page.getByText("Already planned").waitFor();
+  await page.keyboard.press("Escape");
+  await link("Settings");
+  await snap("settings");
+  await choose("Training period", "monthly");
+  await link("Planning");
+  await page.getByRole("button", { name: "This month" }).waitFor();
+  await page.getByText("Base", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("button", { name: "This month" }).waitFor();
+  await link("Insights");
+  await page.getByRole("button", { name: "Last month" }).waitFor();
   await page.context().close();
   console.log("Dashboard passed sport filters, periods, navigation, reload and mobile layout");
 }

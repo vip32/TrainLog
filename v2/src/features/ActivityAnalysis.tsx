@@ -33,10 +33,14 @@ export function ActivityAnalysis({
   activity: a,
   detail: d,
   mi,
+  feet = mi,
+  fahrenheit,
 }: {
   activity: Activity;
   detail?: Detail;
   mi: boolean;
+  feet?: boolean;
+  fahrenheit?: boolean;
 }) {
   const hidePower = a.ignorePower || d?.powerIgnored,
     hideHeart = a.ignoreHeart || d?.heartIgnored;
@@ -63,11 +67,23 @@ export function ActivityAnalysis({
   const items = [
     ["Distance", distance(d?.distance ?? a.distanceMetres, mi)],
     ["Moving time", duration(a.minutes)],
-    ["Elevation", elevation(d?.elevation ?? a.elevation, mi)],
+    ["Elevation", elevation(d?.elevation ?? a.elevation, feet)],
     ["Load", display(a.load)],
     ["Avg power", hidePower ? "Ignored" : display(d?.watts ?? a.watts, "W")],
     ["Avg heart rate", hideHeart ? "Ignored" : display(d?.heartRate ?? a.heartRate, "bpm")],
     ["Weighted power", hidePower ? "Ignored" : display(d?.normalized, "W")],
+    ...(a.temperature == null
+      ? []
+      : [
+          [
+            "Temperature",
+            display(
+              fahrenheit ? a.temperature * 1.8 + 32 : a.temperature,
+              fahrenheit ? "°F" : "°C",
+              1,
+            ),
+          ],
+        ]),
     ["Cadence", display(d?.cadence, a.sport === "Running" ? "spm" : "rpm")],
   ];
   return (

@@ -8,6 +8,7 @@ import { PublicClient } from "../infrastructure/oauth";
 import { Dashboard } from "./routes";
 import "./style.css";
 import "./dashboard.css";
+import "./reports.css";
 
 declare const __SCENERY__: string;
 for (const name of ["day", "night", "run-day", "run-night"]) {
