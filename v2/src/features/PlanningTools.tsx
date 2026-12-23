@@ -8,9 +8,10 @@ import {
   revision,
   validGoal,
 } from "../application/shared";
-import type { CalendarItem } from "../domain/calendar";
+import type { CalendarEntry, CalendarItem } from "../domain/calendar";
 import type { Season } from "../domain/performance";
 import { Modal } from "../ui/elements";
+import { ManageEntry } from "./CalendarEditor";
 import { type Proposal, Review, type Sharing } from "./CalendarReview";
 import { fullDay } from "./reporting";
 
@@ -256,7 +257,7 @@ export function Seasons({
   sharing,
   initial,
 }: {
-  seasons: Pick<Season, "key" | "oldest" | "name">[];
+  seasons: (Pick<Season, "key" | "oldest" | "name"> & { entry: CalendarEntry })[];
   sharing: Sharing;
   initial: string;
 }) {
@@ -276,6 +277,15 @@ export function Seasons({
           <div key={s.key} className="plan-row">
             <strong>{s.name}</strong>
             <span>{fullDay(s.oldest)}</span>
+            {s.entry.locked ? (
+              <small>Protected</small>
+            ) : (
+              <ManageEntry
+                entry={s.entry}
+                entries={seasons.map((row) => row.entry)}
+                sharing={sharing}
+              />
+            )}
           </div>
         ))}
       </details>

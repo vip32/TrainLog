@@ -154,6 +154,12 @@ const loaded = (page) => page.getByText("Morning spin").waitFor();
 
 async function calendarSaves(browser) {
   const entries = [];
+  const mutations = [];
+  let raceOnNextRead = false;
+  let version = 0;
+  const dayAgo = (i) => new Date(Date.UTC(2026, 11, 23 - i)).toISOString().slice(0, 10);
+  let fatigue = 2;
+  let nextId = 0;
   const writes = [];
   const grants = new Map();
   async function device(write) {
@@ -165,13 +171,44 @@ async function calendarSaves(browser) {
     const headers = {
       "access-control-allow-origin": "*",
       "access-control-allow-headers": "authorization,content-type",
-      "access-control-allow-methods": "GET,POST,OPTIONS",
+      "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS",
     };
     await page.context().route("https://intervals.icu/api/v1/athlete/0/events**", async (route) => {
       const req = route.request(),
         q = new URL(req.url()).searchParams;
       if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
       assert.equal(req.headers().authorization, "Bearer synthetic");
+      const id = /events\/(\d+)$/.exec(new URL(req.url()).pathname)?.[1];
+      if (id) {
+        const index = entries.findIndex((e) => String(e.id) === id);
+        if (index < 0) return route.fulfill({ status: 404, headers });
+        const entry = entries[index];
+        if (raceOnNextRead && req.method() === "GET") {
+          raceOnNextRead = false;
+          entry.updated = String(++version);
+        }
+        if (req.method() !== "GET") {
+          assert.ok(mock.askWrite && mock.grant.includes("CALENDAR:WRITE"));
+          mutations.push(req.method());
+          if (req.method() === "DELETE") {
+            assert.equal(q.get("others"), "false");
+            entries.splice(index, 1);
+            return route.fulfill({ status: 204, headers });
+          }
+          assert.equal(req.method(), "PUT");
+          const patch = req.postDataJSON();
+          assert.deepEqual(
+            Object.keys(patch).sort(),
+            entry.category === "NOTE"
+              ? ["description", "name"]
+              : entry.category === "TARGET"
+                ? ["load_target"]
+                : ["name"],
+          );
+          Object.assign(entry, patch, { updated: String(++version) });
+        }
+        return route.fulfill({ headers, json: entry });
+      }
       if (req.method() === "POST") {
         assert.ok(mock.askWrite && mock.grant.includes("CALENDAR:WRITE"));
         assert.equal(q.get("upsertOnUid"), "false");
@@ -179,7 +216,8 @@ async function calendarSaves(browser) {
         assert.equal(body.id, undefined);
         const event = {
           ...body,
-          id: entries.length + 1,
+          id: ++nextId,
+          updated: String(++version),
           calendar_id: 1,
           uid: crypto.randomUUID(),
           athlete_id: "test",
@@ -203,6 +241,34 @@ async function calendarSaves(browser) {
         );
       return route.fulfill({ headers, json });
     });
+    for (const kind of ["activities", "wellness"]) {
+      await page
+        .context()
+        .route("https://intervals.icu/api/v1/athlete/0/" + kind + "**", async (route) => {
+          const req = route.request();
+          if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+          assert.equal(req.method(), "GET");
+          const q = new URL(req.url()).searchParams;
+          const json = [];
+          for (let i = 35; i >= 0; i--) {
+            const date = dayAgo(i);
+            if (date < q.get("oldest") || date > q.get("newest")) continue;
+            if (kind === "wellness")
+              json.push({ id: date, ctl: 45, atl: 30, fatigue, sleepSecs: 28800, restingHR: 50 });
+            else if ([2, 5].includes(i % 7))
+              json.push({
+                id: "ride-" + i,
+                name: i === 2 ? "Morning spin" : "Training ride",
+                type: "Ride",
+                start_date_local: date + "T09:00:00",
+                moving_time: 3600,
+                icu_training_load: 50,
+                icu_hr_zone_times: [1800, 1200, 600],
+              });
+          }
+          return route.fulfill({ headers, json });
+        });
+    }
     await page.getByLabel("Allow calendar saves").setChecked(write);
     await click(page, "Connect with Intervals.icu");
     if (write) await loaded(page);
@@ -303,6 +369,83 @@ async function calendarSaves(browser) {
   await phone.getByText(/Calendar changes overlap/).waitFor();
   assert.equal(entries.length, 9);
   await click(phone, "Done");
+  await account(pc, "Planning");
+  await click(pc, "Jump to date");
+  const when = pc.getByLabel("Date", { exact: true });
+  await when.fill("2027-01-04");
+  await when.press("Enter");
+  for (const [kind, field, value] of [
+    ["phase", "Phase name", "Endurance"],
+    ["target", "Training load", "120"],
+    ["season", "Season name", "Road season"],
+  ]) {
+    const edit = pc.getByRole("button", { name: new RegExp("^Edit " + kind + " ·") }).first();
+    const open = async () => {
+      if (kind === "season") {
+        const toggle = pc.getByText(/Season starts · 1/);
+        await toggle.waitFor();
+        if (!(await toggle.evaluate((el) => el.parentElement.open))) await toggle.click();
+      }
+      await edit.click();
+    };
+    await open();
+    await click(pc, "Review deletion");
+    if (kind === "phase") {
+      raceOnNextRead = true;
+      await click(pc, "Approve and delete");
+      await pc.getByText(/Calendar changes overlap/).waitFor();
+      assert.deepEqual(mutations, []);
+      await click(pc, "Done");
+      await open();
+      await click(pc, "Review deletion");
+    }
+    await click(pc, "Cancel");
+    assert.equal(mutations.length % 2, 0);
+    await pc.getByRole("dialog").getByLabel(field, { exact: true }).fill(value);
+    await click(pc, "Review changes");
+    await approve(pc);
+    await open();
+    await pc
+      .getByRole("dialog")
+      .getByLabel(field, { exact: true })
+      .evaluate((el, v) => {
+        if (el.value !== v) throw Error("Updated value missing");
+      }, value);
+    await click(pc, "Review deletion");
+    await click(pc, "Approve and delete");
+    await pc.getByText("Deleted and verified in your calendar.").waitFor();
+    await click(pc, "Done");
+  }
+  assert.deepEqual(mutations, ["PUT", "DELETE", "PUT", "DELETE", "PUT", "DELETE"]);
+  assert.equal(entries.length, 6);
+  assert.ok(
+    entries.some((e) => e.category === "TARGET" && e.start_date_local.startsWith("2027-01-11")),
+  );
+  await click(pc, "Jump to date");
+  await when.fill(dayAgo(0));
+  await when.press("Enter");
+  await pc.getByRole("heading", { name: /Training adherence/ }).waitFor();
+  await click(pc, "Review suggested target");
+  await click(pc, "Cancel");
+  assert.equal(entries.length, 6);
+  await click(pc, "Review suggested target");
+  await approve(pc);
+  const suggested = entries.find(
+    (e) => e.category === "TARGET" && e.start_date_local.startsWith("2026-12-28"),
+  );
+  assert.equal(suggested.load_target, 105);
+  fatigue = 4;
+  await account(phone, "Planning");
+  await click(phone, "Refresh");
+  await click(phone, "Review adjustment");
+  await phone
+    .getByRole("dialog")
+    .getByText(/80 load/)
+    .waitFor();
+  await phone.screenshot({ path: "test-results/review-load-mobile.png" });
+  await approve(phone);
+  assert.equal(suggested.load_target, 80);
+  assert.equal(entries.length, 7);
   await phone.context().close();
   await pc.context().close();
   console.log(
@@ -825,9 +968,12 @@ async function dashboard(browser) {
   ];
   await page.context().route("**/athlete/0/events?**", (route) => {
     assert.equal(route.request().method(), "GET");
+    const category = new URL(route.request().url()).searchParams.get("category");
     return reply(
       route,
-      new URL(route.request().url()).searchParams.has("category") ? mock.markers : events,
+      category === "SEASON_START"
+        ? mock.markers
+        : events.filter((e) => !category || category === e.category),
     );
   });
   await page.context().route("**/athlete/0/activity-power-curves?**", (route) =>

@@ -1,4 +1,5 @@
 import { type CalendarIO, type CalendarPort, publish, readShared } from "../application/shared";
+import { owned, unchanged } from "../domain/planChanges";
 import {
   AccessDenied,
   type ActivityAuth,
@@ -22,8 +23,66 @@ export function calendarWriter(
       signal.throwIfAborted();
       if (athlete !== owner()) throw new AccessDenied();
     }
+    const root = "https://intervals.icu/api/v1/athlete/0/events";
+    async function single(
+      id: string,
+      method: "GET" | "PUT" | "DELETE",
+      body?: unknown,
+      tag?: string | null,
+    ) {
+      guard();
+      if (!/^[1-9]\d{0,9}$/.test(id) || !auth.calendarWrite) throw new Unavailable("forbidden");
+      const url = new URL(root + "/" + id);
+      if (method === "GET")
+        url.searchParams.set(
+          "fields",
+          [...Object.keys(event.shape), "attachments", "filename", "external_id"].join(","),
+        );
+      if (method === "DELETE") url.searchParams.set("others", "false");
+      const response = await fetch(url, {
+        method,
+        headers: {
+          Authorization: auth.authorization(),
+          Accept: "application/json",
+          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(tag?.startsWith('"') ? { "If-Match": tag } : {}),
+        },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+        cache: "no-store",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      guard();
+      if (response.status === 429)
+        throw new ReadFailure("rate", retryAt(response.headers.get("Retry-After")));
+      return response;
+    }
+    async function inspect(id: string) {
+      const response = await single(id, "GET");
+      if (response.status === 404) return null;
+      if (response.status !== 200) throw new ReadFailure("server");
+      const raw = await response.json();
+      const entry = event.parse(raw);
+      const locked = !!(raw.attachments?.length || raw.filename || raw.external_id);
+      if (entry.id !== id) throw new ReadFailure("partial");
+      guard();
+      return { entry: { ...entry, locked }, tag: response.headers.get("ETag") };
+    }
     return {
       owner: athlete,
+      lookup: (id) => run(signal, async () => (await inspect(id))?.entry ?? null),
+      amend: (before, patch) =>
+        run(signal, async () => {
+          const fresh = await inspect(before.id);
+          if (!fresh || !owned(fresh.entry, athlete) || !unchanged(before, fresh.entry))
+            return "stale" as const;
+          const response = await single(before.id, patch ? "PUT" : "DELETE", patch, fresh.tag);
+          if ([404, 409, 412].includes(response.status)) return "stale" as const;
+          if (!response.ok) throw new ReadFailure("server");
+          return "sent" as const;
+        }),
       list: async (oldest, newest, category) =>
         run(signal, async () => {
           guard();
@@ -65,23 +124,20 @@ export function calendarWriter(
         run(signal, async () => {
           guard();
           if (!auth.calendarWrite) throw new Unavailable("forbidden");
-          const response = await fetch(
-            "https://intervals.icu/api/v1/athlete/0/events?upsertOnUid=false",
-            {
-              method: "POST",
-              headers: {
-                Authorization: auth.authorization(),
-                Accept: "application/json",
-                "Content-Type": "application/json",
-              },
-              signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-              cache: "no-store",
-              credentials: "omit",
-              referrerPolicy: "no-referrer",
-              redirect: "error",
-              body: JSON.stringify(body),
+          const response = await fetch(root + "?upsertOnUid=false", {
+            method: "POST",
+            headers: {
+              Authorization: auth.authorization(),
+              Accept: "application/json",
+              "Content-Type": "application/json",
             },
-          );
+            signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+            cache: "no-store",
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+            redirect: "error",
+            body: JSON.stringify(body),
+          });
           if (response.status === 429)
             throw new ReadFailure("rate", retryAt(response.headers.get("Retry-After")));
           if (!response.ok) throw new Unavailable("forbidden");
@@ -105,7 +161,11 @@ export function calendarWriter(
         throw Error("Calendar unavailable");
       saving = true;
       try {
-        return await publish(transport(signal), changes, signal);
+        const io = transport(signal);
+        const save = () => publish(io, changes, signal);
+        return await (navigator.locks
+          ? navigator.locks.request("trainlog-calendar-write", { signal }, save)
+          : save());
       } finally {
         saving = false;
       }

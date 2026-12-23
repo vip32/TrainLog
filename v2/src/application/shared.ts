@@ -1,6 +1,17 @@
 import { available } from "../domain/allocation";
 import { type CalendarEntry, calendarItems, protectedEntry, weekStart } from "../domain/calendar";
 import { shiftDay } from "../domain/fitness";
+import {
+  type Amendment,
+  checkPlan,
+  manageable,
+  owned,
+  type Patch,
+  planPatch,
+  seasonBoundaries,
+  unchanged,
+  weekContext,
+} from "../domain/planChanges";
 import { appearances, dayRanges, defaultLayout, layoutOf, themes, type View } from "./week";
 
 export const settings = {
@@ -232,6 +243,7 @@ export type Native =
   | { kind: "season"; date: string; name: string }
   | {
       kind: "target";
+      context?: string;
       date: string;
       sport: "Cycling" | "Running";
       minutes: number;
@@ -247,7 +259,7 @@ export type Native =
       objective: string;
       easy?: number;
     };
-export type Change = Native | { kind: "revision"; revision: Revision };
+export type Change = Native | Amendment | { kind: "revision"; revision: Revision };
 export type Status = "Verified" | "Review changes" | "Unconfirmed" | "Not saved" | "Skipped";
 export type CalendarPort = {
   requestAccess?: () => Promise<void>;
@@ -256,6 +268,8 @@ export type CalendarPort = {
   approve: (changes: Change[], signal: AbortSignal) => Promise<Status[]>;
 };
 export type CalendarIO = {
+  amend?: (before: CalendarEntry, patch: Patch | null) => Promise<"sent" | "stale">;
+  lookup?: (id: string) => Promise<CalendarEntry | null>;
   owner: string;
   list: (oldest: string, newest: string, category?: string) => Promise<CalendarEntry[]>;
   create: (body: CalendarEntry) => Promise<string | undefined>;
@@ -378,7 +392,67 @@ function matches(body: CalendarEntry, e: CalendarEntry, owner: string) {
     return v === actual;
   });
 }
+async function amend(io: CalendarIO, change: Amendment): Promise<Status> {
+  const { before, next } = change;
+  if (!io.amend || !io.lookup || !manageable(before)) return "Not saved";
+  const patch = next ? planPatch(before, next) : null;
+  const start = before.start_date_local.slice(0, 10);
+  const list = () =>
+    before.category === "SEASON_START"
+      ? io.list("1900-01-01", "2100-12-31", "SEASON_START")
+      : io.list(
+          shiftDay(next && next.start < start ? next.start : start, -365),
+          [start, next ? (before.category === "NOTE" ? next.end : shiftDay(next.start, 6)) : start]
+            .sort()
+            .at(-1) ?? start,
+        );
+  const entries = await list();
+  if (change.context && change.context !== weekContext(start, entries)) return "Review changes";
+  const original = entries.find((e) => e.id === before.id);
+  if (
+    !original ||
+    !owned(original, io.owner) ||
+    !unchanged(before, original) ||
+    checkPlan(change, entries)
+  )
+    return "Review changes";
+  let acknowledged = false;
+  try {
+    if ((await io.amend(original, patch)) === "stale") return "Review changes";
+    acknowledged = true;
+  } catch {
+    /* Read back once. Never replay a destructive request. */
+  }
+  try {
+    const stored = await io.lookup(before.id);
+    const after = await list();
+    const row = after.find((e) => e.id === before.id);
+    if (!patch) {
+      if (!acknowledged || stored !== null || row) return "Unconfirmed";
+      if (
+        before.category === "SEASON_START" &&
+        seasonBoundaries(entries.filter((e) => e.id !== before.id)) !== seasonBoundaries(after)
+      )
+        return "Review changes";
+      return "Verified";
+    }
+    if (
+      !stored ||
+      !row ||
+      ![stored, row].every((e) => owned(e, io.owner) && unchanged(original, e, patch))
+    )
+      return "Unconfirmed";
+    if (before.category === "SEASON_START") {
+      const expected = entries.map((e) => (e.id === before.id ? { ...e, ...patch } : e));
+      if (seasonBoundaries(expected) !== seasonBoundaries(after)) return "Review changes";
+    } else if (checkPlan(change, after)) return "Review changes";
+    return "Verified";
+  } catch {
+    return "Unconfirmed";
+  }
+}
 async function commit(io: CalendarIO, change: Change): Promise<Status> {
+  if (change.kind === "amend") return amend(io, change);
   const list = () =>
     change.kind === "revision"
       ? io.list("1900-01-01", "2100-12-31", "NOTE")
@@ -389,6 +463,12 @@ async function commit(io: CalendarIO, change: Change): Promise<Status> {
             change.kind === "phase" ? change.end : shiftDay(change.date, 6),
           );
   const before = await list();
+  if (
+    change.kind === "target" &&
+    change.context &&
+    change.context !== weekContext(change.date, before)
+  )
+    return "Review changes";
   const body =
     change.kind === "revision"
       ? prepareRevision(change.revision, recover(before, io.owner), io.owner)

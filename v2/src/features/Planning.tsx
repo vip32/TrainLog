@@ -2,6 +2,7 @@ import { useState } from "react";
 import { available, type Pattern, patterns, spread } from "../domain/allocation";
 import {
   attainment,
+  type CalendarEntry,
   type CalendarItem,
   calendarItems,
   draftWeeks,
@@ -10,11 +11,12 @@ import {
 } from "../domain/calendar";
 import { shiftDay } from "../domain/fitness";
 import type { Season } from "../domain/performance";
-import { trainingReport } from "../domain/training";
 import { display, duration, Info, Modal } from "../ui/elements";
+import { ManageEntry } from "./CalendarEditor";
 import { type Proposal, Review, type Sharing } from "./CalendarReview";
 import { Guidance } from "./Guidance";
 import { Goals, Seasons } from "./PlanningTools";
+import { PlanReview } from "./PlanReview";
 import { bounds, fullDay, Notice, type PageProps, useRead } from "./reporting";
 import { distance } from "./units";
 export function useCalendar(props: PageProps) {
@@ -37,12 +39,21 @@ export function Planning(
   props: PageProps & {
     inspect: () => void;
     sharing: Sharing;
-    seasons?: Pick<Season, "key" | "oldest" | "name">[];
+    seasons?: (Pick<Season, "key" | "oldest" | "name"> & { entry: CalendarEntry })[];
   },
 ) {
   const { week, view, activities, partial } = props;
   const cal = useCalendar(props);
   const mi = view.units === "mi";
+  const manage = (item: CalendarItem) => (
+    <ManageEntry
+      entry={item.source}
+      entries={cal.value ?? []}
+      sharing={props.sharing}
+      mi={mi}
+      disabled={!!(cal.stale || cal.partial || cal.pending || cal.failed)}
+    />
+  );
   const [draft, setDraft] = useState("");
   const weeks = planWeeks(week, cal.items, activities, view.sport ?? "All");
   const active = cal.items.filter((e) => e.start <= week.newest && e.end >= week.oldest);
@@ -52,23 +63,6 @@ export function Planning(
       ["WORKOUT", "RACE_A", "RACE_B", "RACE_C", "PLAN", "RACE"].includes(e.category) && !e.phase,
   );
   const races = cal.items.filter((e) => e.category.startsWith("RACE"));
-  const exceptions = active.filter((e) => e.availability || e.limit || e.sports?.length);
-  const observed = trainingReport(activities, view.sport ?? "All", week.days.length);
-  const scheduled = events.filter((e) => e.category === "WORKOUT");
-  const unavailable = active.filter((e) => e.availability === "UNAVAILABLE");
-  const exceptionsWithActivity = activities.filter((a) =>
-    unavailable.some(
-      (e) => a.start && a.start.slice(0, 10) >= e.start && a.start.slice(0, 10) <= e.end,
-    ),
-  );
-  const reference = phases.filter(
-    (e) =>
-      e.start <= week.oldest &&
-      e.end >= week.newest &&
-      e.easy.hr &&
-      (e.sport === "All" || e.sport === view.sport),
-  );
-  const completed = scheduled.filter((e) => activities.some((a) => a.paired === e.id));
   const targets = weeks.flatMap((w) => w.targets);
   const goals = (e: CalendarItem) =>
     [
@@ -119,6 +113,7 @@ export function Planning(
                     {e.locked && " · Protected"}
                   </div>
                   <span className="pill">{e.start > week.newest ? "Upcoming" : "In period"}</span>
+                  {manage(e)}
                 </div>
               ))
             ) : (
@@ -150,6 +145,7 @@ export function Planning(
                     <th>Distance</th>
                     <th>Load</th>
                     <th>Easy time</th>
+                    {props.sharing.writable && <th>Manage</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -188,13 +184,14 @@ export function Planning(
                                   .map(([k, v]) => k.toUpperCase() + " " + v + "%")
                                   .join(" · ") || "—"}
                               </td>
+                              {props.sharing.writable && <td>{manage(e)}</td>}
                             </tr>
                           );
                         })
                       : [
                           <tr key={w.start}>
                             <td>{fullDay(w.start)}</td>
-                            <td colSpan={5}>No weekly target</td>
+                            <td colSpan={props.sharing.writable ? 6 : 5}>No weekly target</td>
                           </tr>,
                         ],
                   )}
@@ -214,7 +211,11 @@ export function Planning(
             )}
           </section>
           <div className="report-grid">
-            <TargetProgress weeks={weeks} mi={mi} partial={partial || cal.stale} />
+            <TargetProgress
+              weeks={weeks}
+              mi={mi}
+              partial={!!(partial || cal.stale || cal.partial || cal.pending || cal.failed)}
+            />
             <section>
               <h2>
                 Calendar <span className="count">{events.length}</span>
@@ -260,43 +261,13 @@ export function Planning(
               </section>
             )}
           </div>
-          <section>
-            <h2>Plan review</h2>
-            <p>
-              {completed.length} of {scheduled.length} scheduled workouts linked ·{" "}
-              {duration(scheduled.reduce((n, e) => n + e.minutes, 0))} planned ·{" "}
-              {duration(observed.minutes)} recorded
-            </p>
-            <p>
-              Heart rate Z1–Z2 · {display(observed.heartRate.easyPercent, "%", 1)} of measured time
-              · {display(observed.heartRate.coverage, "%", 1)} coverage. Individual workout steps
-              are unavailable.
-            </p>
-            {reference.length === 1 && (
-              <p>Phase target · {reference[0]?.easy.hr}% easy HR. Only measured time counts.</p>
-            )}
-            {unavailable.length > 0 && (
-              <p>Training on unavailable dates · {exceptionsWithActivity.length} activities</p>
-            )}
-            {exceptionsWithActivity.map((a) => (
-              <button
-                type="button"
-                className="text-button"
-                key={a.id}
-                onClick={() => props.open(a)}
-              >
-                {a.name}
-              </button>
-            ))}
-            {exceptions.map((e) => (
-              <div key={e.id} className="plan-row">
-                <b>{e.start}</b>
-                <span>
-                  {e.availability} {e.limit != null ? duration(e.limit / 60) : ""}{" "}
-                  {e.sports?.join(", ")}
-                </span>
-              </div>
-            ))}
+          <PlanReview
+            props={props}
+            items={calendarItems(cal.value)}
+            partial={!!(partial || cal.stale || cal.partial || cal.pending || cal.failed)}
+          />
+          <Guidance props={props} inspect={props.inspect} sharing={props.sharing} />
+          <div className="report-actions">
             <button
               type="button"
               className="text-button"
@@ -304,12 +275,8 @@ export function Planning(
             >
               Propose next targets
             </button>
-            <p>
-              Edit or remove existing phases, weekly targets and seasons in your calendar. Refresh
-              here to see changes.
-            </p>
-          </section>
-          <Guidance props={props} inspect={props.inspect} />
+            <small>Manage protected or unrecognised records in your calendar.</small>
+          </div>
           {draft && <Preview initial={draft} props={props} close={() => setDraft("")} />}
         </>
       )}

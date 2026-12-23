@@ -15,9 +15,130 @@ import {
 } from "../src/application/shared";
 import { available, spread } from "../src/domain/allocation";
 import { type CalendarEntry, calendarItems, draftWeeks } from "../src/domain/calendar";
+import {
+  type Amendment,
+  manageable,
+  planPatch,
+  planValues,
+  seasonBoundaries,
+  weekContext,
+} from "../src/domain/planChanges";
 import { parseResource, readResource } from "../src/infrastructure/resources";
 
 const owner = "i700";
+const marker: CalendarEntry = {
+  id: "12",
+  category: "NOTE",
+  name: "Base",
+  updated: "v1",
+  athlete_id: owner,
+  created_by_id: owner,
+  calendar_id: 1,
+  start_date_local: "2027-01-04T00:00:00",
+  end_date_local: "2027-01-11T00:00:00",
+  description: "Phase: Base\nTrainLog sport: Cycling\nKeep this text",
+};
+test("Phase changes preserve other text, reject ambiguous notes and convert the inclusive end", () => {
+  assert.deepEqual(planPatch(marker, { ...planValues(marker), name: "Build", end: "2027-01-31" }), {
+    name: "Build",
+    end_date_local: "2027-02-01T00:00:00",
+    description: "Phase: Build\nTrainLog sport: Cycling\nKeep this text",
+  });
+  for (const description of [
+    "Base",
+    "Phase: Base",
+    marker.description + "\nPhase: Recovery",
+    marker.description + "\n[TrainLog/settings]",
+  ])
+    assert.equal(manageable({ ...marker, description }), false);
+  assert.throws(() => planPatch(marker, { ...planValues(marker), start: "2027-02-29" }));
+});
+test("No native mutation for changed revisions, ownership, permissions, phase conflicts or missing records", async () => {
+  for (const patch of [
+    { updated: "v2" },
+    { created_by_id: "coach" },
+    { shared_event_id: 1 },
+    { plan_folder_id: 4 },
+    { structure_read_only: true },
+    { name: "Changed" },
+    { id: "13" },
+  ]) {
+    const { io, data } = store();
+    data.push({ ...marker, ...patch });
+    let calls = 0;
+    io.amend = async () => {
+      calls++;
+      return "sent";
+    };
+    io.lookup = async () => null;
+    const change: Amendment = { kind: "amend", before: marker, next: null };
+    assert.deepEqual(await publish(io, [change], signal), ["Review changes"]);
+    assert.equal(calls, 0);
+  }
+});
+test("A stale adjacent season or changed training week invalidates approval", async () => {
+  const { io, data } = store();
+  const season = { ...marker, category: "SEASON_START", description: null };
+  data.push(season, { ...season, id: "43", start_date_local: "2027-02-01" });
+  let calls = 0;
+  io.amend = async () => {
+    calls++;
+    return "sent";
+  };
+  io.lookup = async () => null;
+  assert.deepEqual(
+    await publish(
+      io,
+      [{ kind: "amend", before: season, next: null, boundaries: seasonBoundaries([season]) }],
+      signal,
+    ),
+    ["Review changes"],
+  );
+  const start = "2027-01-04";
+  assert.deepEqual(
+    await publish(
+      io,
+      [
+        {
+          kind: "target",
+          sport: "Cycling",
+          load: 90,
+          minutes: 0,
+          distance: 0,
+          date: start,
+          context: weekContext(start, []),
+        },
+      ],
+      signal,
+    ),
+    ["Review changes"],
+  );
+  data.splice(0, 2, marker, { ...marker, id: "45" });
+  assert.deepEqual(
+    await publish(
+      io,
+      [{ kind: "amend", before: marker, next: { ...planValues(marker), name: "Peak" } }],
+      signal,
+    ),
+    ["Review changes"],
+  );
+  assert.equal(calls, 0);
+});
+test("A lost delete response is never replayed and prevents later changes", async () => {
+  const { io, data } = store();
+  data.push(marker);
+  let calls = 0;
+  io.amend = async () => {
+    calls++;
+    data.pop();
+    throw Error("Lost");
+  };
+  io.lookup = async () => null;
+  const change: Amendment = { kind: "amend", before: marker, next: null };
+  const result = await publish(io, [change, change], signal);
+  assert.equal(result[0], "Unconfirmed");
+  assert.equal(calls, 1);
+});
 const signal = new AbortController().signal;
 function store() {
   const data: CalendarEntry[] = [];

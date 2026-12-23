@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { adapt } from "../src/domain/adaptation";
+import { adherence } from "../src/domain/adherence";
 import { calendarItems } from "../src/domain/calendar";
 import { shiftDay } from "../src/domain/fitness";
 import { assess } from "../src/domain/guidance";
@@ -30,6 +32,117 @@ const readings = Array.from({ length: 36 }, (_, i) => ({
   restingHR: 50,
 }));
 const sample = { today, activities, readings, calendar: [], partial: false, stale: false };
+test("A rest note is explicit, a blank day is not. Illness blocks suggested load.", () => {
+  const start_date_local = "2026-12-22";
+  const plan = calendarItems([{ id: "1", category: "NOTE", name: "Rest day", start_date_local }]);
+  const result = adherence({ oldest: "2026-12-21", newest: today }, today, plan, [make(1)], "All");
+  assert.equal(result.recovery.length, 1);
+  assert.equal(result.recovery[0]?.conflict, true);
+  const calendar = calendarItems([{ id: "2", category: "SICK", start_date_local: today }]);
+  assert.equal(adapt(assess({ ...sample, calendar }), calendar, "Cycling").proposal, null);
+});
+test("Review compares planned and actual volume, separates pending sessions and respects gaps and sport filters", () => {
+  const range = { oldest: "2026-12-21", newest: "2026-12-27" };
+  const workout = {
+    category: "WORKOUT",
+    type: "Ride",
+    start_date_local: range.oldest,
+    moving_time: 3600,
+    distance: 25000,
+  };
+  const plan = calendarItems([
+    { ...workout, id: "1" },
+    { ...workout, id: "2" },
+    { ...workout, id: "3", start_date_local: range.newest },
+    { ...workout, id: "4", category: "NOTE", description: "HR Z1-Z2: 90%" },
+    { ...workout, id: "5", category: "NOTE", training_availability: "UNAVAILABLE" },
+  ]);
+  const review = adherence(
+    range,
+    today,
+    plan,
+    [
+      { ...make(2), paired: "1", load: null },
+      { ...make(1), sport: "Running" },
+    ],
+    "Cycling",
+  );
+  assert.equal(review.linked, 1);
+  assert.equal(review.unlinked.length, 1);
+  assert.equal(review.upcoming, 1);
+  assert.equal(review.other.length, 0);
+  assert.deepEqual(
+    review.volume.map((v) => [v.planned, v.actual]),
+    [
+      [120, 60],
+      [50000, null],
+      [null, null],
+    ],
+  );
+  assert.equal(review.zones[0]?.target, 90);
+  assert.equal(review.zones[0]?.coverage, 100);
+  assert.equal(review.recovery[0]?.conflict, true);
+});
+test("Easy references follow dated phases and measured time. Limits include other sports.", () => {
+  const range = { oldest: "2026-12-21", newest: "2026-12-27" };
+  const event = { category: "NOTE", start_date_local: range.oldest };
+  const items = calendarItems([
+    { ...event, id: "1", description: "Phase: Base\nHR Z1-Z2: 90%" },
+    {
+      ...event,
+      id: "2",
+      start_date_local: "2026-12-22",
+      description: "Phase: Build\nHR Z1-Z2: 60%",
+    },
+    { ...event, id: "3", max_training_time: 5400 },
+  ]);
+  const review = adherence(
+    range,
+    today,
+    items,
+    [make(2), { ...make(1), hrZones: [1200, 600] }, { ...make(2), sport: "Running" }],
+    "Cycling",
+  );
+  assert.equal(review.zones[0]?.target, 80);
+  assert.equal(review.zones[0]?.coverage, 75);
+  assert.equal(review.recovery[0]?.conflict, true);
+});
+test("Next Monday reserves other sport commitments and never makes up missed load", () => {
+  const model = assess(sample);
+  const e = {
+    id: "12",
+    category: "TARGET",
+    start_date_local: "2026-12-28",
+    type: "Ride",
+    load_target: 200,
+    updated: "v1",
+  };
+  const propose = (rows: Parameters<typeof calendarItems>[0]) =>
+    adapt(model, calendarItems(rows), "Cycling").proposal?.load;
+  assert.equal(propose([]), 105);
+  assert.equal(propose([{ ...e, type: "Run", load_target: 35 }]), 70);
+  assert.equal(propose([{ ...e, start_date_local: "2026-12-14" }]), 100);
+  assert.equal(propose([{ ...e, load_target: 50 }]), 52);
+  assert.equal(propose([{ ...e, locked: true }]), undefined);
+  assert.equal(propose([e, { ...e, id: "33" }]), undefined);
+  assert.equal(
+    propose([
+      { ...e, category: "NOTE", description: "Phase: Taper", start_date_local: "2027-01-03" },
+    ]),
+    80,
+  );
+  assert.equal(propose([{ ...e, category: "WORKOUT", icu_training_load: 150 }]), undefined);
+  assert.equal(adapt(model, [], "Running").proposal, null);
+  assert.equal(adapt(assess({ ...sample, stale: true }), [], "Cycling").proposal, null);
+  assert.equal(
+    adapt(
+      assess({ ...sample, readings: readings.map((r) => ({ ...r, subjective: 4 })) }),
+      [],
+      "Cycling",
+    ).proposal?.load,
+    80,
+  );
+});
 test("Independent rolling windows use complete dates and unrounded values", () => {
   const a = assess(sample);
   assert.equal(a.recent, 100);

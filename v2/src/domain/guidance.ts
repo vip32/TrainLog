@@ -59,6 +59,12 @@ export function assess({ today, activities, readings, calendar, partial, stale }
   const checkin = now?.subjective;
   if (stale || partial) reasons.push("Some inputs are incomplete or out of date.");
   if (!calendar) reasons.push("Calendar unavailable. Planned recovery cannot be checked.");
+  if (
+    calendar?.some(
+      (e) => e.end >= today && e.start <= day(7) && ["SICK", "INJURED"].includes(e.category),
+    )
+  )
+    reasons.push("Review the illness or injury entry before choosing a training load.");
   if (form == null || !valid(last?.fitness) || !valid(last.fatigue) || change == null)
     reasons.push("Fitness or fatigue is missing today, 7 or 28 days ago.");
   if (!baseline || weeks.some((w) => w.rows.length < 2 || !w.load))
@@ -134,6 +140,7 @@ export function assess({ today, activities, readings, calendar, partial, stale }
     form,
     change,
     progress,
+    recovery: recovery.length > 0,
     range,
     title,
     readiness,

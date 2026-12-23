@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeRange, ReadFailure } from "../src/infrastructure/activities";
 import { ActivityCache } from "../src/infrastructure/activityCache";
-import { mapCalendarChange } from "../src/infrastructure/calendarChanges";
 import { matches, plan } from "../src/infrastructure/history";
 import { quotaError } from "../src/infrastructure/quota";
 import { parseResource } from "../src/infrastructure/resources";
@@ -128,26 +127,4 @@ test("Changing an old summary invalidates curves and that activity's sensors onl
   assert.ok(!(await cache.resource("power")));
   assert.ok(!(await cache.resource("streams", "test")));
   assert.ok(await cache.resource("streams", "other"));
-});
-test("Synthetic calendar adapter maps reviewed fields and verifies the returned identity", () => {
-  const start_date_local = "2026-01-01T00:00:00";
-  const event = { id: "1", name: "Base", category: "SEASON_START", start_date_local };
-  const create = mapCalendarChange(
-    {
-      category: "TARGET",
-      fields: { start_date_local, name: "Weekly", type: "Ride", time_target: 60 },
-    },
-    undefined,
-    undefined,
-  );
-  assert.equal(create.method, "POST");
-  assert.ok(!create.verified([event], "1"));
-  const change = { category: "SEASON_START", id: "1", fields: { name: "New" } } as const;
-  assert.throws(() => mapCalendarChange(change, event, { ...event, name: "Concurrent" }));
-  const edit = mapCalendarChange(change, event, event);
-  assert.deepEqual(edit.body, { name: "New" });
-  assert.ok(edit.verified([{ ...event, name: "New" }]));
-  const remove = mapCalendarChange({ ...change, fields: {}, remove: true }, event, event);
-  assert.ok(!remove.verified([event]));
-  assert.ok(remove.verified([]));
 });

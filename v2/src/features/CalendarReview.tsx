@@ -65,7 +65,9 @@ export function Review({
   rows,
   sharing,
   close,
+  invalid,
 }: {
+  invalid?: boolean;
   rows: Proposal[];
   sharing: Sharing;
   close: (saved: boolean) => void;
@@ -85,8 +87,9 @@ export function Review({
     return () => window.removeEventListener("beforeunload", warn);
   }, [busy]);
   const picked = rows.filter((_, i) => selected[i]);
+  const deleting = picked.some((r) => r.change.kind === "amend" && !r.change.next);
   const save = async () => {
-    if (!picked.length || busy || outcomes || abort.current || !sharing.writable) return;
+    if (invalid || !picked.length || busy || outcomes || abort.current || !sharing.writable) return;
     const ctrl = new AbortController();
     abort.current = ctrl;
     working(true);
@@ -111,9 +114,16 @@ export function Review({
   return (
     <Modal title="Review calendar changes" close={dismiss} wide>
       <p>
-        Only selected changes will be added to your calendar. Entries can be seen by people with
-        calendar access and may appear in exports. Existing entries stay intact.
+        Only selected changes will be applied. Entries can be seen by people with calendar access
+        and may appear in exports.
       </p>
+      {rows.some((r) => r.change.kind === "amend") && (
+        <p>
+          {deleting && "Deletion is permanent. "}
+          We check for changes before and after saving. Avoid editing this entry simultaneously on
+          another device.
+        </p>
+      )}
       {rows.some((r) => r.change.kind === "revision") && (
         <p>
           Each save adds a visible revision note on 3 January 2000. Earlier values remain in the
@@ -137,6 +147,9 @@ export function Review({
           {outcomes && <span className="pill">{outcomes[i]}</span>}
         </div>
       ))}
+      {invalid && !outcomes && !busy && (
+        <p role="alert">The evidence changed. Cancel and review the current suggestion.</p>
+      )}
       {outcomes ? (
         <p role="status">
           {outcomes.includes("Unconfirmed")
@@ -145,7 +158,9 @@ export function Review({
               ? "Calendar changes overlap this proposal. Check the latest entries before making another change."
               : outcomes.includes("Not saved")
                 ? "The live calendar check failed. Remaining changes were skipped."
-                : "Saved and verified in your calendar."}
+                : deleting
+                  ? "Deleted and verified in your calendar."
+                  : "Saved and verified in your calendar."}
         </p>
       ) : (
         <p>
@@ -160,11 +175,11 @@ export function Review({
         {!outcomes && (
           <button
             type="button"
-            className="primary"
+            className={deleting ? "primary delete-action" : "primary"}
             onClick={save}
-            disabled={!picked.length || busy || !sharing.writable}
+            disabled={invalid || !picked.length || busy || !sharing.writable}
           >
-            {busy ? "Checking and saving…" : "Approve and save"}
+            {busy ? "Checking and saving…" : deleting ? "Approve and delete" : "Approve and save"}
           </button>
         )}
       </div>

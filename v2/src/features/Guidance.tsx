@@ -4,9 +4,18 @@ import { methods } from "../domain/evidence";
 import { shiftDay } from "../domain/fitness";
 import { assess } from "../domain/guidance";
 import { display, Info } from "../ui/elements";
+import type { Sharing } from "./CalendarReview";
+import { Adaptive } from "./PlanReview";
 import { bounds, fullDay, Notice, type PageProps, useRead } from "./reporting";
-
-export function Guidance({ props, inspect }: { props: PageProps; inspect?: () => void }) {
+export function Guidance({
+  props,
+  inspect,
+  sharing,
+}: {
+  props: PageProps;
+  inspect?: () => void;
+  sharing?: Sharing;
+}) {
   const { session, view, update } = props;
   const { today } = props.week;
   const start = shiftDay(today, -35);
@@ -24,7 +33,7 @@ export function Guidance({ props, inspect }: { props: PageProps; inspect?: () =>
     const calendar = await history
       .calendar(
         "events",
-        { oldest: shiftDay(today, -365), newest: shiftDay(today, 7) },
+        { oldest: shiftDay(today, -365), newest: shiftDay(today, sharing ? 14 : 7) },
         signal,
         force,
       )
@@ -64,7 +73,7 @@ export function Guidance({ props, inspect }: { props: PageProps; inspect?: () =>
     partial: !!result.partial || props.partial,
     stale: !!stale,
   });
-  return (
+  const guidance = (
     <section className="guidance">
       <div className="between">
         <h2>
@@ -84,7 +93,7 @@ export function Guidance({ props, inspect }: { props: PageProps; inspect?: () =>
           <strong>{model.title}</strong>
           <p>{model.reasons[0]}</p>
         </div>
-        {model.range && (
+        {!sharing && model.range && (
           <div>
             <strong>{model.range.join("–")}</strong>
             <small>Next 7 days · load</small>
@@ -187,5 +196,18 @@ export function Guidance({ props, inspect }: { props: PageProps; inspect?: () =>
         </>
       )}
     </section>
+  );
+  return (
+    <>
+      {guidance}
+      {sharing && (
+        <Adaptive
+          model={model}
+          items={result.value.calendar ?? []}
+          props={props}
+          sharing={sharing}
+        />
+      )}
+    </>
   );
 }

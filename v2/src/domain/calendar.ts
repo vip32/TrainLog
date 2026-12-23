@@ -6,6 +6,7 @@ export const earlier = (a: string, b: string) => (a.localeCompare(b) <= 0 ? a : 
 export const later = (a: string, b: string) => (a.localeCompare(b) >= 0 ? a : b);
 export type Dates = { oldest: string; newest: string };
 export type CalendarEntry = {
+  updated?: string | null;
   locked?: boolean;
   uid?: string | null;
   athlete_id?: string | null;
@@ -95,6 +96,7 @@ export function calendarItems(events: CalendarEntry[]) {
         Number(new RegExp("^Weekly " + unit + ": (\\d+(?:\\.\\d+)?)\\s*$", "im").exec(text)?.[1]) ||
         null;
       return {
+        source: e,
         id: e.id,
         category: e.category,
         name: name || e.category,
@@ -132,6 +134,9 @@ export function calendarItems(events: CalendarEntry[]) {
     .sort((a, b) => a.start.localeCompare(b.start));
 }
 export type CalendarItem = ReturnType<typeof calendarItems>[number];
+export const restDay = (e: CalendarItem) =>
+  e.availability === "UNAVAILABLE" ||
+  (e.category === "NOTE" && !e.phase && /^(rest|rest day)$/i.test(e.name));
 export function planWeeks(
   range: Dates,
   items: CalendarItem[],

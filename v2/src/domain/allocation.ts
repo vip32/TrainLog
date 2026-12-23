@@ -1,4 +1,4 @@
-import type { CalendarItem } from "./calendar";
+import { type CalendarItem, restDay } from "./calendar";
 import { shiftDay } from "./fitness";
 import { classifySport } from "./training";
 export const patterns = ["Even", "Progressive", "Build and recover", "Manual"] as const;
@@ -55,7 +55,7 @@ export function available(start: string, sport: "Cycling" | "Running", items: Ca
     for (const item of items) {
       if (day < item.start || day > item.end) continue;
       if (
-        item.availability === "UNAVAILABLE" ||
+        restDay(item) ||
         (item.sports?.length && !item.sports.some((t) => classifySport(t).sport === sport))
       )
         cap = 0;

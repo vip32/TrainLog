@@ -709,6 +709,7 @@ export function ConnectedWeek({
                   sharing={sharing}
                   seasons={menu.markers.value
                     ?.map((e) => ({
+                      entry: e,
                       key: e.id,
                       oldest: e.start_date_local.slice(0, 10),
                       name: e.name ?? "Season",

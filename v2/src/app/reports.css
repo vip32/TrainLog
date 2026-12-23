@@ -824,6 +824,14 @@
   white-space: pre-line;
   line-height: 1.65;
 }
+dialog .danger-text {
+  color: var(--red);
+  border-color: currentColor;
+}
+dialog .primary.delete-action {
+  background: light-dark(#a22626, #ff9191);
+  color: light-dark(white, #170707);
+}
 .plan-row:has(.review-choice) {
   flex-wrap: wrap;
 }

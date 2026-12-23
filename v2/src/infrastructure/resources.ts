@@ -124,7 +124,7 @@ const schemas = {
   sports: z.array(sport),
   wellness: z.array(wellness),
   events: z.array(event.extend({ locked: z.boolean().optional() })),
-  seasons: z.array(event),
+  seasons: z.array(event.extend({ locked: z.boolean().optional() })),
   settings,
   device: settings,
   detail,
@@ -271,10 +271,7 @@ export async function readResource(
       params = {
         ...range,
         fields: Object.keys(event.shape)
-          .filter(
-            (k) =>
-              k !== "uid" && (kind === "events" || !["athlete_id", "created_by_id"].includes(k)),
-          )
+          .filter((k) => k !== "uid")
           .join(","),
       };
       if (kind === "seasons") params.category = "SEASON_START";
@@ -308,8 +305,8 @@ export async function readResource(
   // Keep the display decision in the cache, never the creator or athlete IDs.
   // Calendar writes verify ownership independently from a fresh provider read.
   const value =
-    kind === "events"
-      ? parseResource("events", raw, range).map((entry) => {
+    kind === "events" || kind === "seasons"
+      ? parseResource(kind, raw, range).map((entry) => {
           const { athlete_id, created_by_id, uid, ...fields } = entry;
           return { ...fields, locked: protectedEntry(entry, owner) };
         })
