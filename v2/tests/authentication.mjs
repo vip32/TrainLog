@@ -881,6 +881,12 @@ async function allHistory(browser, oauth = false) {
 }
 for (const folder of [pending, enabled]) {
   const script = await readFile(`${folder}/app.js`, "utf8");
+  const index = await readFile(`${folder}/index.html`, "utf8");
+  for (const name of ["app.js", "app.css"]) {
+    const bytes = await readFile(`${folder}/${name}`);
+    const version = createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+    assert.ok(index.includes(`"./${name}?v=${version}"`));
+  }
   assert.doesNotMatch(
     script,
     /Personal edition|Public edition|velolog-api-key|sample-1|provider\.test/,

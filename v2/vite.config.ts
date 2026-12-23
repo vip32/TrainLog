@@ -59,7 +59,7 @@ export default defineConfig(({ mode, command }) => {
                 `<script type="module" src="/${entry}"></script>`,
                 '<link rel="stylesheet" href="./app.css"><script defer src="./app.js"></script>',
               );
-          this.emitFile({ type: "asset", fileName: "index.html", source: html });
+          let index = html;
           if (app) {
             // The download runs from one file. Pin its script instead of allowing arbitrary inline JS.
             const js = bundle["app.js"],
@@ -73,6 +73,12 @@ export default defineConfig(({ mode, command }) => {
             const hash = createHash("sha256").update(script).digest("base64");
             const styles =
               typeof css.source === "string" ? css.source : new TextDecoder().decode(css.source);
+            // Pages can revalidate the document while keeping the previous assets fresh.
+            const version = (content: string) =>
+              createHash("sha256").update(content).digest("hex").slice(0, 16);
+            index = html
+              .replace("./app.js", `./app.js?v=${version(js.code)}`)
+              .replace("./app.css", `./app.css?v=${version(styles)}`);
             const source = html
               .replace("script-src 'self'", `script-src 'sha256-${hash}'`)
               .replace(
@@ -82,6 +88,7 @@ export default defineConfig(({ mode, command }) => {
               .replace("</body>", () => `<script>${script}</script></body>`);
             this.emitFile({ type: "asset", fileName: "TrainLog.html", source });
           }
+          this.emitFile({ type: "asset", fileName: "index.html", source: index });
         },
       },
     ],
