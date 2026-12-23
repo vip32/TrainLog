@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type ActivityAuth, athleteId, type ReadScope, readScopes } from "./activities";
+import { forgetSession, loadSession, saveSession } from "./deviceSession";
 
 const sessionKey = "trainlog:v2:pkce";
 const transaction = z.strictObject({
@@ -10,6 +11,7 @@ const transaction = z.strictObject({
   issuer: z.string(),
   started: z.number(),
   cacheHistory: z.boolean(),
+  remember: z.boolean().default(false),
 });
 const grant = z.object({
   token_type: z.literal("Bearer"),
@@ -32,6 +34,11 @@ function nonce() {
 // response to an opaque origin or embed a secret in the client.
 export class PublicClient implements ActivityAuth {
   private token?: string;
+  private savedVersion?: string;
+  private storageWarning?: string;
+  private get target() {
+    return JSON.stringify([this.issuer, this.client, this.redirect]);
+  }
   reads = new Set<ReadScope>();
   cacheHistory = false;
   private channel?: BroadcastChannel;
@@ -66,7 +73,7 @@ export class PublicClient implements ActivityAuth {
     )
       throw Error("Unsupported callback");
   }
-  async start(cacheHistory = false) {
+  async start(cacheHistory = false, remember = false) {
     this.checkTarget();
     this.reset();
     const state = nonce(),
@@ -80,7 +87,8 @@ export class PublicClient implements ActivityAuth {
         state,
         verifier,
         started: Date.now(),
-        cacheHistory,
+        cacheHistory: cacheHistory || remember,
+        remember,
         client: this.client,
         redirect: this.redirect,
         issuer: this.issuer,
@@ -133,14 +141,36 @@ export class PublicClient implements ActivityAuth {
     });
     if (!response.ok) throw Error("Exchange failed");
     const data = grant.parse(await response.json());
+    if (generation !== this.generation) throw Error("Session changed");
+    this.activate(data, tx.cacheHistory);
+    if (tx.remember) {
+      try {
+        this.savedVersion = await saveSession(this.target, JSON.stringify(data));
+      } catch {
+        this.storageWarning =
+          "Could not remember your sign-in. You’ll need to sign in again after closing this tab.";
+      }
+    }
+  }
+  async restore() {
+    this.checkTarget();
+    const saved = await loadSession(this.target);
+    if (!saved) return false;
+    this.activate(grant.parse(JSON.parse(saved.value)), true);
+    this.savedVersion = saved.version;
+    return true;
+  }
+  remember() {
+    return this.storageWarning;
+  }
+  private activate(data: z.infer<typeof grant>, cacheHistory: boolean) {
     const granted = new Set(data.scope.split(",").map((s) => s.trim()));
     const reads = new Set(
       readScopes.filter((scope) => granted.has(`${scope}:READ`) || granted.has(`${scope}:WRITE`)),
     );
     if (!reads.has("ACTIVITY")) throw Error("Permission required");
-    if (generation !== this.generation) throw Error("Session changed");
     this.reads = reads;
-    this.cacheHistory = tx.cacheHistory;
+    this.cacheHistory = cacheHistory;
     if (typeof BroadcastChannel !== "undefined") {
       this.channel = new BroadcastChannel(`trainlog:v2:oauth:${data.athlete.id}`);
       this.channel.postMessage({ grant: [...reads].join(",") });
@@ -152,9 +182,11 @@ export class PublicClient implements ActivityAuth {
     if (!this.token) throw Error("Sign in required");
     return `Bearer ${this.token}`;
   }
-  logout() {
+  async logout() {
+    const version = this.savedVersion;
     this.channel?.postMessage("disconnect");
     this.reset();
+    if (version) await forgetSession(this.target, version);
   }
   private reset() {
     this.channel?.close();
@@ -163,6 +195,8 @@ export class PublicClient implements ActivityAuth {
     this.cacheHistory = false;
     this.generation++;
     this.token = undefined;
+    this.savedVersion = undefined;
+    this.storageWarning = undefined;
     this.athleteId = undefined;
     sessionStorage.removeItem(sessionKey);
   }

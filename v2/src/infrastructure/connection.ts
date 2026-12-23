@@ -193,7 +193,7 @@ export function connection(auth: ActivityAuth): Connection {
       if (auth.savedOwner) state.cache.open(auth.savedOwner);
       if (auth.cacheHistory && auth.athleteId) state.cache.open(`oauth:${auth.athleteId}`);
       try {
-        auth.logout();
+        await auth.logout();
       } finally {
         await state.cache.clear();
       }

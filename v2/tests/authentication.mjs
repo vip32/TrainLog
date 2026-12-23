@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium, firefox } from "playwright";
@@ -17,11 +18,19 @@ const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
 const saved = (page) => page.evaluate((slot) => localStorage.getItem(slot), personalSlot);
 const errors = [];
 const allReads = "ACTIVITY:READ,WELLNESS:READ,CALENDAR:READ,SETTINGS:READ";
-async function setup(browser, folder, base) {
-  const context = await browser.newContext({ serviceWorkers: "block" });
+async function setup(browser, folder, base, profile) {
+  const context = profile
+    ? await browser.launchPersistentContext(profile, { serviceWorkers: "block" })
+    : await browser.newContext({ serviceWorkers: "block" });
   context.setDefaultTimeout(7500);
   context.on("weberror", (e) => errors.push(e.error().name));
-  const mock = { method: "key", status: 200, reads: [], exchanges: 0, owner: "test" };
+  const mock = {
+    method: profile ? "oauth" : "key",
+    status: 200,
+    reads: [],
+    exchanges: 0,
+    owner: "test",
+  };
   let challenge;
   await context.route("**/*", async (route) => {
     const req = route.request(),
@@ -126,6 +135,120 @@ async function connect(page, remember) {
   await click(page, "Connect");
 }
 const loaded = (page) => page.getByText("Morning spin").waitFor();
+async function rememberedOAuth(engine) {
+  const profile = await mkdtemp(resolve(tmpdir(), "trainlog-restart-"));
+  let context;
+  const launch = async () => {
+    const app = await setup(engine, enabled, hosted, profile);
+    context = app.page.context();
+    return app;
+  };
+  const option = (page) => page.getByLabel("Remember me on this device");
+  const signIn = async (page) => {
+    await option(page).check();
+    assert.ok(await page.getByLabel("Cache training data on this device").isChecked());
+    await click(page, "Connect with Intervals.icu");
+    await loaded(page);
+    await page.getByRole("button", { name: /Device cache/ }).waitFor();
+  };
+  try {
+    const first = await launch();
+    await signIn(first.page);
+    assert.equal(first.mock.exchanges, 1);
+    const old = {
+      id: "older",
+      name: "Previous season",
+      type: "Ride",
+      moving_time: 600,
+      start_date_local: "2025-03-04T10:00:00",
+    };
+    const historyRoutes = async (page, hold) => {
+      let details = 0;
+      await page.context().route("https://intervals.icu/api/v1/**", async (route) => {
+        const request = route.request();
+        if (request.method() === "OPTIONS") return route.fallback();
+        const url = new URL(request.url());
+        const path = url.pathname.split("/").at(-1);
+        const day = url.searchParams.get("oldest");
+        const ok = (json) =>
+          route.fulfill({ headers: { "access-control-allow-origin": "*" }, json });
+        if (path === "activities" && day !== "2026-12-21")
+          return ok(day === "1900-01-01" || day === "2025-01-01" ? [old] : []);
+        if (path === "older") {
+          details++;
+          return ok(old);
+        }
+        if (path === "streams") {
+          if (hold) await hold;
+          return ok([]);
+        }
+        if (path.endsWith("-curves")) return ok([]);
+        return route.fallback();
+      });
+      return () => details;
+    };
+    let release;
+    const hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    const firstDetails = await historyRoutes(first.page, hold);
+    await first.page.getByRole("button", { name: /History sync/ }).click();
+    await first.page.getByLabel("Cache profile").selectOption("Complete");
+    const pending = first.page.waitForRequest(/older\/streams/);
+    await click(first.page, "Sync all");
+    await pending;
+    await click(first.page, "Pause");
+    const checkpoint = await first.page.getByText(/Sync paused/).innerText();
+    release();
+    assert.equal(firstDetails(), 1);
+    await context.close();
+    const { page, mock } = await launch();
+    await loaded(page);
+    await page.getByText(checkpoint).waitFor();
+    assert.equal(mock.exchanges, 0);
+    assert.equal(mock.reads.length, 1);
+    await page.getByRole("button", { name: /History sync/ }).click();
+    await page.getByText(/2 activities ·/).waitFor();
+    assert.equal(await page.getByLabel("Cache profile").inputValue(), "Complete");
+    assert.deepEqual(
+      await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+      [0, 0],
+    );
+    await page.reload();
+    await loaded(page);
+    await page.getByText(checkpoint).waitFor();
+    const secondDetails = await historyRoutes(page);
+    await page.clock.setFixedTime(new Date(2026, 11, 24, 12));
+    await page.getByRole("button", { name: /History sync/ }).click();
+    await click(page, "Resume");
+    await page.getByText(/Sync complete/).waitFor();
+    assert.equal(secondDetails(), 0, "reuse the previously completed detail after midnight");
+    await click(page, "Disconnect");
+    await option(page).waitFor();
+    await page.reload();
+    await option(page).waitFor();
+    assert.equal(mock.exchanges, 0);
+    await signIn(page);
+    mock.status = 401;
+    await page.reload();
+    await page.getByText(/access has expired/).waitFor();
+    await page.reload();
+    await option(page).waitFor();
+    assert.equal(mock.exchanges, 1);
+    assert.ok(
+      !(await page.evaluate(() => indexedDB.databases())).some((db) =>
+        db.name.includes("intervals:oauth:"),
+      ),
+    );
+    console.log(
+      engine.name(),
+      "Remembered OAuth, cached history and paused checkpoint survived a browser restart. Disconnect and denial cleared access.",
+    );
+  } finally {
+    await context?.close();
+    await rm(profile, { recursive: true, force: true });
+  }
+}
 async function keySignIn(browser, base, folder = "dist") {
   const { page, mock } = await setup(browser, folder, base);
   await page.locator("#credential").waitFor();
@@ -641,6 +764,7 @@ for (const folder of [pending, enabled]) {
   assert.match(script, /API_KEY:/);
 }
 for (const engine of [chromium, firefox]) {
+  await rememberedOAuth(engine);
   const browser = await engine.launch();
   try {
     await allHistory(browser, true);

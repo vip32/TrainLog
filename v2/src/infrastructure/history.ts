@@ -180,6 +180,9 @@ export function createHistory(
           current = {
             ...current,
             signature,
+            // A new day or a changed index shifts task positions. Reconcile
+            // summaries first, then reuse details that survived invalidation.
+            incremental: current.incremental || (!policy && current.done > 0),
             done: 0,
             skipped: hidden,
             unavailable: hidden ? ["restricted activities"] : [],

@@ -8,7 +8,7 @@ export interface ActivityAuth {
   readonly reads?: ReadonlySet<ReadScope>;
   readonly cacheHistory?: boolean;
   authorization(): string;
-  logout(): void;
+  logout(): void | Promise<void>;
   readonly athleteId?: string;
   readonly savedOwner?: string;
   remember?(owner: string): string | undefined;

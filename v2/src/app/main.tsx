@@ -28,10 +28,12 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
   const [message, setMessage] = useState(error);
   const [starting, setStarting] = useState(false);
   const [cacheHistory, setCacheHistory] = useState(false);
+  const [remember, setRemember] = useState(false);
   const exit = useCallback(
     (expired: boolean, clearFailed: boolean) => {
       setSession(null);
       setCacheHistory(false);
+      setRemember(false);
       setMessage(
         clearFailed
           ? "Clear this site’s browser data to finish disconnecting."
@@ -76,16 +78,27 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                 <label className="remember">
                   <input
                     type="checkbox"
-                    checked={cacheHistory}
+                    checked={remember}
                     disabled={starting}
+                    onChange={(event) => setRemember(event.target.checked)}
+                  />{" "}
+                  Remember me on this device
+                </label>
+                <label className="remember">
+                  <input
+                    type="checkbox"
+                    checked={remember || cacheHistory}
+                    disabled={starting || remember}
                     onChange={(event) => setCacheHistory(event.target.checked)}
                   />{" "}
                   Cache training data on this device
                 </label>
                 <p className="hint">
-                  {cacheHistory
-                    ? "Other apps on this site can read cached activities, streams and permitted data. Use a trusted device. Sign in again with this option to resume, or disconnect to clear the cache."
-                    : "Reloading ends this session and clears its data. Your sign-in token stays in memory."}
+                  {remember
+                    ? "Keep your sign-in, training data and sync progress across browser restarts. Only use this on a trusted device. Other apps on this site can use your sign-in and read the cache. Disconnect to remove both."
+                    : cacheHistory
+                      ? "Other apps on this site can read cached activities, streams and permitted data. Use a trusted device. Sign in again with this option to resume, or disconnect to clear the cache."
+                      : "Reloading ends this session and clears its data. Your sign-in token stays in memory."}
                 </p>
                 <button
                   type="button"
@@ -95,7 +108,7 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                     setStarting(true);
                     setMessage("");
                     try {
-                      await oauth.start(cacheHistory);
+                      await oauth.start(cacheHistory, remember);
                     } catch {
                       setStarting(false);
                       setMessage("Sign-in could not start. Allow session storage and try again.");
@@ -210,8 +223,13 @@ async function start() {
       history.replaceState(null, "", location.pathname);
       error = "Sign-in is unavailable at this address.";
     }
-  } else if (key?.restore()) {
-    initial = keySession;
+  } else {
+    try {
+      if (await oauth?.restore()) initial = oauthSession;
+      else if (key?.restore()) initial = keySession;
+    } catch {
+      error = "Could not restore your saved sign-in. Please reconnect.";
+    }
   }
   createRoot(root).render(<TrainLog initial={initial} error={error} />);
 }

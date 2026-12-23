@@ -38,7 +38,7 @@ on("#read", async () => {
   return "Read";
 });
 on("#logout", async () => {
-  client.logout();
+  await client.logout();
   return "Signed out";
 });
 on("#days", () => tryPatch(calendar, "fixture", { comparisonDays: 21 }));
