@@ -1,5 +1,6 @@
 name: TrainLog V2
 on:
+  workflow_dispatch:
   push:
     paths: ['v2/**', '.github/workflows/trainlog-v2.yml']
   pull_request:
@@ -9,6 +10,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    env:
+      TRAINLOG_OAUTH_APPROVED: ${{ vars.TRAINLOG_OAUTH_APPROVED == 'true' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -25,3 +28,26 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium firefox
       - run: npm run check
+      - name: Package the verified app
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: v2/dist
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: trainlog-pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy TrainLog
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -16,6 +16,10 @@ npm run build
 - **Static hosting** — Serve only the contents of `dist/` at the registered address. Keep the download alongside `index.html`, `app.css` and `app.js`. Never publish the repository root or test outputs.
 - **Development** — Run `npm run dev` and open [localhost](http://localhost:5173/).
 
+## GitHub Pages
+
+The [TrainLog V2 workflow](../.github/workflows/trainlog-v2.yml) verifies pull requests. Changes to V2 or its workflow on `main` publish the tested `v2/dist/` artifact to [TrainLog](https://vip32.github.io/TrainLog/). To deploy again, use **Actions → TrainLog V2 → Run workflow** on `main`. Use GitHub Actions as the repository's Pages source. After approval, set the repository variable `TRAINLOG_OAUTH_APPROVED` to `true` and run the workflow again. Never set an athlete key in the workflow.
+
 ## Sign in
 
 On a local file or private loopback host, enter a personal key from [Developer Settings](https://intervals.icu/settings) and choose **Connect**. Regenerate any exposed key. Keep it out of source, build settings, URLs and chat. A key may grant wider privileges than this read-only app uses.
