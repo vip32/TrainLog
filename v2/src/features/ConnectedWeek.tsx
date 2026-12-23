@@ -498,7 +498,8 @@ export function ConnectedWeek({
                 <h2>Training coverage</h2>
                 <p>
                   All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
-                  {report.overallMeasured} of {active.activities.length} activities with load
+                  {report.overallMeasured} of {active.activities.length}{" "}
+                  {active.activities.length === 1 ? "activity" : "activities"} with load
                 </p>
                 {(
                   [

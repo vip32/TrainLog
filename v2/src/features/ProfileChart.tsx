@@ -31,7 +31,7 @@ export function ProfileChart({
     paths.set(color, `${paths.get(color) ?? ""}M${x} 100V${y}H${next}V100Z`);
     x = Number(next);
   }
-  const label = `${source} · ${blocks.length} intervals · Peak ${peak}% of threshold`;
+  const label = `${source} · ${blocks.length} ${blocks.length === 1 ? "interval" : "intervals"} · Peak ${peak}% of threshold`;
   const focus = blocks[selected];
   const text = `Interval ${selected + 1} · ${focus?.intensity}% of threshold · ${focus?.zone ? `Z${focus.zone}` : "Unclassified"}`;
   return (
@@ -49,7 +49,7 @@ export function ProfileChart({
           strokeDasharray="3 4"
           vectorEffect="non-scaling-stroke"
         />
-        {expanded && focus && (
+        {expanded && blocks.length > 1 && focus && (
           <path
             d={`M${(focus.end / total) * 1000} 0v100`}
             stroke="var(--text)"
@@ -60,15 +60,17 @@ export function ProfileChart({
       </svg>
       {expanded && (
         <>
-          <input
-            aria-label="Inspect interval"
-            type="range"
-            min="0"
-            max={blocks.length - 1}
-            aria-valuetext={text}
-            value={selected}
-            onChange={(e) => select(e.currentTarget.valueAsNumber)}
-          />
+          {blocks.length > 1 && (
+            <input
+              aria-label="Inspect interval"
+              type="range"
+              min="0"
+              max={blocks.length - 1}
+              aria-valuetext={text}
+              value={selected}
+              onChange={(e) => select(e.currentTarget.valueAsNumber)}
+            />
+          )}
           <small>{text}</small>
         </>
       )}

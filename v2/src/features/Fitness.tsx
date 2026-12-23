@@ -66,7 +66,8 @@ export function Fitness({
   const explanation = (
     <>
       <p>
-        Form is fitness minus fatigue, calculated before rounding. The bands describe training load
+        Form is fitness minus fatigue. We use both readings before rounding, so subtracting the
+        displayed numbers can give a slightly different result. The bands describe training load
         across all sports. A score alone cannot tell you how recovered you feel.
       </p>
       {bands.map((b) => (

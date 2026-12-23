@@ -360,6 +360,7 @@ async function dashboard(browser) {
           id: "run",
           name: "River trail",
           type: "TrailRun",
+          skyline_chart_bytes: Buffer.from([8, 7, 16, 75, 24, 84, 32, 2, 40, 2]).toString("base64"),
           distance: 5400,
           moving_time: 1800,
           icu_training_load: 21,
@@ -428,6 +429,24 @@ async function dashboard(browser) {
   await choose("Sport", "Running");
   await page.getByText("Morning spin").waitFor({ state: "hidden" });
   await snap("run");
+  await page.context().route("**/activity/run?**", (route) =>
+    route.fulfill({
+      status: 404,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "authorization",
+      },
+      json: {},
+    }),
+  );
+  await page.getByText("River trail").click();
+  const popup = page.getByRole("dialog");
+  await popup.getByText("Activity details unavailable.").waitFor();
+  await popup
+    .getByRole("heading", { name: "Heart rate · 1 interval · Peak 84% of threshold" })
+    .waitFor();
+  assert.equal(await popup.getByRole("slider", { name: "Inspect interval" }).count(), 0);
+  await click(page, "Close details");
   await page.context().route("**/athlete/0/wellness?**", (route) => {
     const oldest = new URL(route.request().url()).searchParams.get("oldest");
     const readings = Array.from({ length: 43 }, (_, i) => ({
@@ -487,6 +506,7 @@ async function dashboard(browser) {
   await page.getByText("Morning spin").waitFor();
   await snap("fitness");
   await page.getByText("Morning spin").click();
+  await popup.getByRole("slider", { name: "Inspect interval" }).waitFor();
   await page.getByText(/5.0 % at 150 W/).waitFor();
   await snap("analysis");
   await click(page, "Close details");
