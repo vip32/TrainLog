@@ -24,7 +24,13 @@ export function useRead<T>(
 ) {
   const { checked, refresh } = props;
   const last = useRef(refresh);
-  const [state, set] = useState<{ key: string; result?: Data<T>; failed?: boolean }>();
+  const [state, set] = useState<{
+    key: string;
+    checked: number;
+    refresh: number;
+    result?: Data<T>;
+    failed?: boolean;
+  }>();
   const load = useEffectEvent(read);
   const denied = useEffectEvent((error: unknown) => {
     if (props.session.classify(error).kind === "denied") void props.exit(true);
@@ -36,12 +42,18 @@ export function useRead<T>(
     last.current = refresh;
     load(ctrl.signal, force)
       .then((result) => {
-        if (!ctrl.signal.aborted) set({ key, result });
+        if (!ctrl.signal.aborted) set({ key, checked, refresh, result });
       })
       .catch((error) => {
         if (ctrl.signal.aborted) return;
         denied(error);
-        set((old) => ({ key, failed: true, result: old?.key === key ? old.result : undefined }));
+        set((old) => ({
+          key,
+          checked,
+          refresh,
+          failed: true,
+          result: old?.key === key ? old.result : undefined,
+        }));
       });
     return () => ctrl.abort();
   }, [key, checked, refresh]);
@@ -52,6 +64,7 @@ export function useRead<T>(
     partial: same?.result?.partial,
     stale: same?.result?.stale || !!(same?.failed && same.result),
     loading: !!key && !same,
+    pending: !!key && (same?.checked !== checked || same?.refresh !== refresh),
   };
 }
 export function Notice({

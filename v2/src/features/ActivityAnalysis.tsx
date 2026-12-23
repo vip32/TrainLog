@@ -1,16 +1,19 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { Detail } from "../application/connection";
 import { steadyHour, timeline } from "../domain/sensors";
-import { trainingReport, type zoneReport } from "../domain/training";
+import { distribution, trainingReport, type zoneReport } from "../domain/training";
 import type { Activity } from "../domain/week";
-import { display, distance, duration, elevation, Info } from "../ui/elements";
+import { display, duration, Info } from "../ui/elements";
 import { scale, Trace } from "../ui/Trace";
 import { ProfileChart } from "./ProfileChart";
+import { distance, elevation } from "./units";
 
 export function ZoneStrip({
   report,
   expanded,
+  mode = "Native",
 }: {
+  mode?: "Native" | "Grouped";
   report: ReturnType<typeof zoneReport>;
   expanded?: boolean;
 }) {
@@ -18,8 +21,7 @@ export function ZoneStrip({
   return (
     <details className="zones" open={expanded}>
       <summary>Time in zones</summary>
-      {report.bins
-        .map((seconds, i) => ({ seconds, label: `Z${i + 1}` }))
+      {distribution(report.bins, mode)
         .filter((b) => b.seconds > 0)
         .map((b) => (
           <div key={b.label} data-zone={b.label}>
@@ -48,6 +50,7 @@ export function ActivityAnalysis({
   feet?: boolean;
   fahrenheit?: boolean;
 }) {
+  const [picked, pick] = useState(0);
   const hidePower = a.ignorePower || d?.powerIgnored,
     hideHeart = a.ignoreHeart || d?.heartIgnored;
   const { drift, plot } = useMemo(() => {
@@ -123,16 +126,54 @@ export function ActivityAnalysis({
           ).map(([label, series, color, unit]) => {
             if (!series) return null;
             const values = series.filter((v): v is number => v != null);
+            const i = Math.min(picked, series.length - 1);
+            const seconds = Math.floor((plot.seconds * i) / series.length);
+            const at =
+              Math.floor(seconds / 60) +
+              ":" +
+              String(seconds % 60).padStart(2, "0") +
+              " · " +
+              display(series[i], unit);
             return (
               <div key={label}>
                 <div className="between">
                   <b style={{ color }}>{label}</b>
+                  <span>{at}</span>
                   <small>
                     {display(Math.min(...values))} – {display(Math.max(...values), unit)}
                   </small>
                 </div>
                 <div className="sensor">
-                  <Trace values={series} range={scale([series])} color={color} />
+                  <Trace
+                    values={series}
+                    range={scale([series])}
+                    color={color}
+                    markers={series.map((v, j) => v != null && i === j)}
+                  />
+                  <span
+                    className="cursor-line"
+                    style={{ left: (100 * i) / Math.max(1, series.length - 1) + "%" }}
+                  />
+                  <input
+                    aria-label={"Inspect " + label.toLowerCase() + " timeline"}
+                    aria-valuetext={at}
+                    type="range"
+                    min={0}
+                    max={series.length - 1}
+                    value={i}
+                    onChange={(e) => pick(e.target.valueAsNumber)}
+                    onPointerMove={(e) => {
+                      if (e.pointerType === "mouse") {
+                        const box = e.currentTarget.getBoundingClientRect();
+                        pick(
+                          Math.max(
+                            0,
+                            Math.round(((e.clientX - box.left) * (series.length - 1)) / box.width),
+                          ),
+                        );
+                      }
+                    }}
+                  />
                 </div>
               </div>
             );

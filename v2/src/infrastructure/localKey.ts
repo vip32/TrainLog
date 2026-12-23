@@ -23,12 +23,6 @@ export class LocalKey implements ActivityAuth {
     try {
       const saved = localStorage.getItem(slot);
       if (!saved) return false;
-      // Earlier V2 consent covered only the key. Keep those activities in memory.
-      if (!saved.startsWith("{")) {
-        this.begin(saved, false);
-        this.#saved = saved;
-        return true;
-      }
       const { key, owner } = record.parse(JSON.parse(saved));
       this.begin(key, false);
       this.#saved = saved;

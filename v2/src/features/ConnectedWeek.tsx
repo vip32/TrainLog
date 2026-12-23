@@ -8,13 +8,17 @@ import {
   periodCaption,
   rollingRange,
 } from "../domain/calendarWeek";
+import { possibleDuplicates } from "../domain/evidence";
 import { trainingReport } from "../domain/training";
 import type { Activity } from "../domain/week";
 import { Icon, Info, Modal } from "../ui/elements";
 import { ZoneStrip } from "./ActivityAnalysis";
+import { AnalysisPage } from "./AnalysisPage";
+import { DisplayTools } from "./DisplayTools";
 import { Fitness } from "./Fitness";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
 import { Insights } from "./Insights";
+import { Overview } from "./Overview";
 import { Planning } from "./Planning";
 import { Profile } from "./Profile";
 import { Season, SeasonSelect, useSeasonMenu } from "./Season";
@@ -63,6 +67,7 @@ export function ConnectedWeek({
   page,
   navigation,
   accountMenu,
+  insights,
   view,
   update,
 }: {
@@ -78,6 +83,7 @@ export function ConnectedWeek({
     | "Profile";
   navigation: ReactNode;
   accountMenu: ReactNode;
+  insights: (section: View["section"]) => void;
   view: View;
   update: (patch: View) => void;
   onExit: (expired: boolean, clearFailed: boolean) => void;
@@ -115,9 +121,24 @@ export function ConnectedWeek({
   const [expanded, setExpanded] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [usage, setUsage] = useState("");
+  const [warmed, setWarmed] = useState("");
+  const [showStamp, toggleStamp] = useState(false);
+  const position = useRef<number | null>(null);
+  useEffect(() => {
+    if (!view.analysis && position.current != null) {
+      window.scrollTo(0, position.current);
+      position.current = null;
+    }
+  }, [view.analysis]);
   const [detail, setDetail] = useState<string | Activity>("");
   const rangeKey = `${week.oldest}/${week.newest}`;
   const active = data?.start === rangeKey ? data : null;
+  const duplicates = possibleDuplicates(active?.activities ?? []);
+  useEffect(() => {
+    if (page !== "Overview" || !offset) return;
+    const timeout = window.setTimeout(() => setWarmed(rangeKey), 800);
+    return () => window.clearTimeout(timeout);
+  }, [offset, rangeKey, page]);
   const report = active
     ? trainingReport(active.activities, fitness ? "All" : sport, week.days.length)
     : null;
@@ -133,7 +154,9 @@ export function ConnectedWeek({
   }, [theme, appearance]);
 
   const focused =
-    typeof detail === "object" ? detail : report?.activities.find((a) => a.id === detail);
+    typeof detail === "object"
+      ? (active?.activities.find((a) => a.id === detail.id) ?? detail)
+      : report?.activities.find((a) => a.id === detail);
   useEffect(() => {
     if (!expanded || leaving || !active) return;
     let cancelled = false;
@@ -208,16 +231,21 @@ export function ConnectedWeek({
         next = 0;
         if (!fitness && !offset && !result.skipped)
           warming = window.setTimeout(() => {
-            session.warm(week, signal).catch((error) => {
-              if (signal.aborted) return;
-              const issue = session.classify(error);
-              if (issue.kind === "denied") {
-                controller.abort();
-                void exit(true);
-                return;
-              }
-              setBackground(`Recent history refresh paused. ${problemText(issue)}`);
-            });
+            session
+              .warm(week, signal)
+              .finally(() => {
+                if (!signal.aborted) setWarmed(rangeKey);
+              })
+              .catch((error) => {
+                if (signal.aborted) return;
+                const issue = session.classify(error);
+                if (issue.kind === "denied") {
+                  controller.abort();
+                  void exit(true);
+                  return;
+                }
+                setBackground(`Recent history refresh paused. ${problemText(issue)}`);
+              });
           }, 1500);
       } catch (error) {
         if (signal.aborted) return;
@@ -352,363 +380,416 @@ export function ConnectedWeek({
           >
             <Icon name={dark ? "sun" : "moon"} />
           </button>
-          <button
-            type="button"
-            aria-label="Refresh"
-            className="plain refresh"
-            title={stamp ? `Last successful refresh · ${stamp}` : "Refresh"}
-            onClick={() => refreshNow((id) => id + 1)}
-            disabled={busy || (problem?.kind === "rate" && problem.retryAt > Date.now())}
-          >
-            <Icon name="refresh" />
-          </button>
+          <div className="refresh-status">
+            <button
+              type="button"
+              onFocus={() => toggleStamp(true)}
+              onBlur={() => toggleStamp(false)}
+              aria-describedby={showStamp ? "last-check" : undefined}
+              aria-label="Refresh"
+              className="plain refresh"
+              title={stamp ? `Last successful refresh · ${stamp}` : "Refresh"}
+              onClick={() => {
+                toggleStamp(true);
+                refreshNow((id) => id + 1);
+              }}
+              disabled={busy || (problem?.kind === "rate" && problem.retryAt > Date.now())}
+            >
+              <Icon name="refresh" />
+            </button>
+            {showStamp && (
+              <span role="tooltip" id="last-check">
+                Last successful refresh · {stamp ?? "Pending"}
+              </span>
+            )}
+          </div>
           {accountMenu}
         </div>
       </Header>
       <main className="wrap dashboard">
-        <section className={`hero${!fitness && sport === "Running" ? " runner" : ""}`}>
-          <p className="kicker">
-            {fitness
-              ? "All sports · Daily wellness"
-              : page === "Overview"
-                ? periodCaption(mode, week.oldest, first)
-                : accountPage || page === "Season"
-                  ? "TrainLog"
-                  : week.label}
-          </p>
-          <h1 aria-label={page === "Overview" ? `Training ${unit}` : page}>{heading}</h1>
-          {page === "Season" || accountPage ? null : fitness ? (
-            <div className="hero-controls">
-              <label className="through">
-                Through{" "}
-                <input
-                  type="date"
-                  min="1901-01-01"
-                  max={week.today}
-                  value={week.newest}
-                  onChange={(e) => {
-                    if (e.target.value && e.target.validity.valid)
-                      update({ through: e.target.value });
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={week.newest === week.today}
-                onClick={() => update({ through: undefined })}
-              >
-                Today
-              </button>
-            </div>
-          ) : (
-            <div className="hero-controls">
-              <div className="arrows">
+        {view.analysis && <AnalysisPage key={view.analysis} {...pageProps} />}
+        <div hidden={!!view.analysis} className="page-body">
+          <section className={`hero${!fitness && sport === "Running" ? " runner" : ""}`}>
+            <p className="kicker">
+              {fitness
+                ? "All sports · Daily wellness"
+                : page === "Overview"
+                  ? periodCaption(mode, week.oldest, first)
+                  : accountPage || page === "Season"
+                    ? "TrainLog"
+                    : week.label}
+            </p>
+            <h1 aria-label={page === "Overview" ? `Training ${unit}` : page}>{heading}</h1>
+            {page === "Season" || accountPage ? null : fitness ? (
+              <div className="hero-controls">
+                <label className="through">
+                  Through{" "}
+                  <input
+                    type="date"
+                    min="1901-01-01"
+                    max={week.today}
+                    value={week.newest}
+                    onChange={(e) => {
+                      if (e.target.value && e.target.validity.valid)
+                        update({ through: e.target.value });
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
-                  aria-label={`Previous ${unit}`}
-                  disabled={week.oldest <= "1900-01-01"}
-                  onClick={() => select(offset - 1)}
+                  disabled={week.newest === week.today}
+                  onClick={() => update({ through: undefined })}
                 >
-                  <Icon name="prev" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Next ${unit}`}
-                  disabled={planning ? week.newest >= "2099-12-31" : !offset}
-                  onClick={() => select(offset + 1)}
-                >
-                  <Icon name="next" />
+                  Today
                 </button>
               </div>
-              <button
-                type="button"
-                aria-label={`This ${unit}`}
-                title={`This ${unit}`}
-                onClick={() => select(0)}
-                disabled={offset === 0}
+            ) : (
+              <div className="hero-controls">
+                <div className="arrows">
+                  <button
+                    type="button"
+                    aria-label={`Previous ${unit}`}
+                    disabled={week.oldest <= "1900-01-01"}
+                    onClick={() => select(offset - 1)}
+                  >
+                    <Icon name="prev" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Next ${unit}`}
+                    disabled={planning ? week.newest >= "2099-12-31" : !offset}
+                    onClick={() => select(offset + 1)}
+                  >
+                    <Icon name="next" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`This ${unit}`}
+                  title={`This ${unit}`}
+                  onClick={() => select(0)}
+                  disabled={offset === 0}
+                >
+                  <Icon name="current" />
+                </button>
+                <button
+                  type="button"
+                  title="Jump to date"
+                  aria-label="Jump to date"
+                  aria-haspopup="dialog"
+                  onClick={() => setJumpOpen(true)}
+                >
+                  <Icon name="calendar" />
+                </button>
+              </div>
+            )}
+          </section>
+          {jumpOpen && (
+            <Modal title="Jump to date" close={() => setJumpOpen(false)}>
+              <form
+                className="jump-date"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const day = String(new FormData(event.currentTarget).get("date"));
+                  update(
+                    planning ? { planDate: day } : { date: day === week.today ? undefined : day },
+                  );
+                  setJumpOpen(false);
+                }}
               >
-                <Icon name="current" />
-              </button>
-              <button
-                type="button"
-                title="Jump to date"
-                aria-label="Jump to date"
-                aria-haspopup="dialog"
-                onClick={() => setJumpOpen(true)}
-              >
-                <Icon name="calendar" />
-              </button>
+                <input
+                  data-initial-focus
+                  type="date"
+                  aria-label="Date"
+                  name="date"
+                  min="1900-01-01"
+                  max={planning ? "2099-12-31" : week.today}
+                  defaultValue={selectedDate ?? week.today}
+                  required
+                />
+                <button className="primary" type="submit">
+                  Go
+                </button>
+              </form>
+            </Modal>
+          )}
+          {fitness && (
+            <div className="between fitness-range">
+              <b>{week.label}</b>
+              <DayRange label="Fitness range" value={span} choose={(span) => update({ span })} />
             </div>
           )}
-        </section>
-        {jumpOpen && (
-          <Modal title="Jump to date" close={() => setJumpOpen(false)}>
-            <form
-              className="jump-date"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const day = String(new FormData(event.currentTarget).get("date"));
-                update(
-                  planning ? { planDate: day } : { date: day === week.today ? undefined : day },
-                );
-                setJumpOpen(false);
-              }}
-            >
-              <input
-                data-initial-focus
-                type="date"
-                aria-label="Date"
-                name="date"
-                min="1900-01-01"
-                max={planning ? "2099-12-31" : week.today}
-                defaultValue={selectedDate ?? week.today}
-                required
-              />
-              <button className="primary" type="submit">
-                Go
-              </button>
-            </form>
-          </Modal>
-        )}
-        {fitness && (
-          <div className="between fitness-range">
-            <b>{week.label}</b>
-            <DayRange label="Fitness range" value={span} choose={(span) => update({ span })} />
-          </div>
-        )}
-        {page === "Profile" && <Profile {...pageProps} />}
-        {page === "Settings" && (
-          <section className="preferences">
-            <h2>Display and calendar</h2>
-            <p>
-              This link keeps your display and calendar choices. They don’t sync to other devices
-              yet.
-            </p>
-            <div className="settings-grid">
-              {refreshChoice}
-              <label>
-                Training period
-                <select
-                  value={mode}
-                  onChange={(e) =>
-                    update({ period: e.target.value as View["period"], trend: undefined })
-                  }
-                >
-                  {Object.entries(periodLabels).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Enabled sports
-                <select
-                  value={view.enabled ?? "Both"}
-                  onChange={(e) => {
-                    const enabled =
-                      e.target.value === "Both" ? undefined : (e.target.value as View["enabled"]);
-                    update({ enabled, sport: enabled ?? view.sport });
-                  }}
-                >
-                  <option value="Both">Cycling and Running</option>
-                  <option>Cycling</option>
-                  <option>Running</option>
-                </select>
-              </label>
-              <label>
-                Elevation
-                <select
-                  value={feet ? "ft" : "m"}
-                  onChange={(e) => update({ height: e.target.value as View["height"] })}
-                >
-                  <option value="m">Metres</option>
-                  <option value="ft">Feet</option>
-                </select>
-              </label>
-              <label>
-                Temperature
-                <select
-                  value={view.fahrenheit ? "F" : "C"}
-                  onChange={(e) => update({ fahrenheit: e.target.value === "F" || undefined })}
-                >
-                  <option value="C">Celsius · °C</option>
-                  <option value="F">Fahrenheit · °F</option>
-                </select>
-              </label>
-              <label>
-                Distance units
-                <select
-                  value={view.units ?? "km"}
-                  onChange={(e) => update({ units: e.target.value as View["units"] })}
-                >
-                  <option value="km">Kilometres</option>
-                  <option value="mi">Miles</option>
-                </select>
-              </label>
-              <label>
-                Theme
-                <select
-                  value={theme}
-                  onChange={(e) => update({ theme: e.target.value as View["theme"] })}
-                >
-                  {themes.map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Appearance
-                <select
-                  value={appearance}
-                  onChange={(e) => update({ appearance: e.target.value as View["appearance"] })}
-                >
-                  {appearances.map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                First day of week
-                <select value={first} onChange={(e) => update({ first: Number(e.target.value) })}>
-                  {[
-                    "Sunday",
-                    "Monday",
-                    "Tuesday",
-                    "Wednesday",
-                    "Thursday",
-                    "Friday",
-                    "Saturday",
-                  ].map((day, i) => (
-                    <option value={i} key={day}>
-                      {day}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="comparison-period">
-                <div className="label">
-                  Comparison period{" "}
-                  <Info title="Comparison period">
-                    Choose how far back to look for comparable aerobic efforts and prior best
-                    efforts. The default is 42 days. This doesn’t change your fitness model.
-                  </Info>
+          {page === "Profile" && <Profile {...pageProps} />}
+          {page === "Settings" && (
+            <section className="preferences">
+              <h2>Display and calendar</h2>
+              <p>
+                This link keeps your display and calendar choices. They don’t sync to other devices
+                yet.
+              </p>
+              <div className="settings-grid">
+                {refreshChoice}
+                <label>
+                  Training period
+                  <select
+                    value={mode}
+                    onChange={(e) =>
+                      update({ period: e.target.value as View["period"], trend: undefined })
+                    }
+                  >
+                    {Object.entries(periodLabels).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Enabled sports
+                  <select
+                    value={view.enabled ?? "Both"}
+                    onChange={(e) => {
+                      const enabled =
+                        e.target.value === "Both" ? undefined : (e.target.value as View["enabled"]);
+                      update({ enabled, sport: enabled ?? view.sport });
+                    }}
+                  >
+                    <option value="Both">Cycling and Running</option>
+                    <option>Cycling</option>
+                    <option>Running</option>
+                  </select>
+                </label>
+                <label>
+                  Elevation
+                  <select
+                    value={feet ? "ft" : "m"}
+                    onChange={(e) => update({ height: e.target.value as View["height"] })}
+                  >
+                    <option value="m">Metres</option>
+                    <option value="ft">Feet</option>
+                  </select>
+                </label>
+                <label>
+                  Temperature
+                  <select
+                    value={view.fahrenheit ? "F" : "C"}
+                    onChange={(e) => update({ fahrenheit: e.target.value === "F" || undefined })}
+                  >
+                    <option value="C">Celsius · °C</option>
+                    <option value="F">Fahrenheit · °F</option>
+                  </select>
+                </label>
+                <label>
+                  Distance units
+                  <select
+                    value={view.units ?? "km"}
+                    onChange={(e) => update({ units: e.target.value as View["units"] })}
+                  >
+                    <option value="km">Kilometres</option>
+                    <option value="mi">Miles</option>
+                  </select>
+                </label>
+                <label>
+                  Theme
+                  <select
+                    value={theme}
+                    onChange={(e) => update({ theme: e.target.value as View["theme"] })}
+                  >
+                    {themes.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Appearance
+                  <select
+                    value={appearance}
+                    onChange={(e) => update({ appearance: e.target.value as View["appearance"] })}
+                  >
+                    {appearances.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  First day of week
+                  <select value={first} onChange={(e) => update({ first: Number(e.target.value) })}>
+                    {[
+                      "Sunday",
+                      "Monday",
+                      "Tuesday",
+                      "Wednesday",
+                      "Thursday",
+                      "Friday",
+                      "Saturday",
+                    ].map((day, i) => (
+                      <option value={i} key={day}>
+                        {day}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="comparison-period">
+                  <div className="label">
+                    Comparison period{" "}
+                    <Info title="Comparison period">
+                      Choose how far back to look for comparable aerobic efforts and prior best
+                      efforts. The default is 42 days. This doesn’t change your fitness model.
+                    </Info>
+                  </div>
+                  <DayRange
+                    label="Comparison period"
+                    value={view.lookback ?? 42}
+                    choose={(lookback) => update({ lookback })}
+                  />
                 </div>
-                <DayRange
-                  label="Comparison period"
-                  value={view.lookback ?? 42}
-                  choose={(lookback) => update({ lookback })}
-                />
               </div>
-            </div>
-          </section>
-        )}
-        {active?.warning && <p role="status">{active.warning}</p>}
-        {busy && !active && <p role="status">Loading activities…</p>}
-        {changed && <p role="status">New activity data loaded.</p>}
-        {background && <p role="status">{background}</p>}
-        {problem && (
-          <p role="alert">
-            {problemText(problem)} {active && "Showing the last successful result."}{" "}
-            {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
-          </p>
-        )}
-        {active && report && !accountPage && (
-          <>
-            {active.skipped > 0 && (
-              <p role="status">
-                Incomplete data · {active.skipped} unavailable. Totals include usable activities
-                only.
-              </p>
-            )}
-            {report.longDurations > 0 && (
-              <p role="status">
-                {report.longDurations}{" "}
-                {report.longDurations === 1 ? "activity exceeds" : "activities exceed"} 24 hours.
-                Check the original durations. Totals include them as recorded.
-              </p>
-            )}
-            {page === "Season" ? (
-              <Season {...pageProps} menu={menu} />
-            ) : page === "Insights" ? (
-              <Insights {...pageProps} native={menu.native} />
-            ) : planning ? (
-              <Planning {...pageProps} />
-            ) : fitness ? (
-              <Fitness
-                key={rangeKey}
-                dates={week.days}
-                session={session}
-                exit={exit}
-                checked={active.checkedAt}
-                refresh={refreshId}
-                activities={active.activities}
-                partial={!!active.skipped || !!active.warning}
-                open={setDetail}
-              />
-            ) : (
-              <TrainingWeek
-                feet={feet}
-                mi={view.units === "mi"}
-                key={rangeKey}
-                report={report}
-                dates={week.days}
-                open={setDetail}
-                listOnly={page === "Activities"}
-              />
-            )}
-            {page === "Overview" && (
-              <section className="coverage">
-                <h2>Training coverage</h2>
-                <p>
-                  All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
-                  {report.overallMeasured} of {active.activities.length}{" "}
-                  {active.activities.length === 1 ? "activity" : "activities"} with load
+            </section>
+          )}
+          {page === "Settings" && (
+            <DisplayTools
+              props={pageProps}
+              failed={problem?.kind}
+              persistent={active?.persistent}
+            />
+          )}
+          {active?.warning && <p role="status">{active.warning}</p>}
+          {busy && !active && <p role="status">Loading activities…</p>}
+          {changed && <p role="status">New activity data loaded.</p>}
+          {background && <p role="status">{background}</p>}
+          {problem && (
+            <p role="alert">
+              {problemText(problem)} {active && "Showing the last successful result."}{" "}
+              {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
+            </p>
+          )}
+          {active && report && !accountPage && (
+            <>
+              {active.skipped > 0 && (
+                <p role="status">
+                  Incomplete data · {active.skipped} unavailable. Totals include usable activities
+                  only.
                 </p>
-                {(
-                  [
-                    ["Cycling power", report.power],
-                    ["Heart rate", report.heartRate],
-                  ] as const
-                ).map(([label, series]) =>
-                  series.coverage === null ? null : (
-                    <div key={label} className="coverage-row">
-                      <span>{label}</span>
-                      <meter min={0} max={100} value={series.coverage} aria-label={label} />
-                      <b>{series.coverage.toFixed(1)}%</b>
+              )}
+              {report.longDurations > 0 && (
+                <p role="status">
+                  {report.longDurations}{" "}
+                  {report.longDurations === 1 ? "activity exceeds" : "activities exceed"} 24 hours.
+                  Check the original durations. Totals include them as recorded.
+                </p>
+              )}
+              {duplicates.length > 0 && (
+                <details className="duplicates">
+                  <summary>Possible duplicate recordings · totals include both</summary>
+                  {duplicates.map(([a, b]) => (
+                    <p key={a.id + "-" + b.id}>
+                      {a.name} · {b.name} · {a.start?.slice(0, 10)}. Check the original recordings
+                      before using these totals.
+                    </p>
+                  ))}
+                </details>
+              )}
+              {page === "Season" ? (
+                <Season {...pageProps} menu={menu} />
+              ) : page === "Insights" ? (
+                <Insights {...pageProps} native={menu.native} />
+              ) : planning ? (
+                <Planning {...pageProps} />
+              ) : fitness ? (
+                <Fitness
+                  key={rangeKey}
+                  dates={week.days}
+                  session={session}
+                  exit={exit}
+                  checked={active.checkedAt}
+                  refresh={refreshId}
+                  activities={active.activities}
+                  partial={!!active.skipped || !!active.warning}
+                  open={setDetail}
+                />
+              ) : page === "Overview" ? (
+                <Overview
+                  key={rangeKey}
+                  report={report}
+                  props={pageProps}
+                  insights={insights}
+                  ready={warmed === rangeKey || !!active.skipped}
+                  coverage={
+                    <section className="coverage">
+                      <h2>Training coverage</h2>
+                      <p>
+                        All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
+                        {report.overallMeasured} of {active.activities.length}{" "}
+                        {active.activities.length === 1 ? "activity" : "activities"} with load
+                      </p>
+                      {(
+                        [
+                          ["Cycling power", report.power],
+                          ["Heart rate", report.heartRate],
+                        ] as const
+                      ).map(([label, series]) =>
+                        series.coverage === null ? null : (
+                          <div key={label} className="coverage-row">
+                            <span>{label}</span>
+                            <meter min={0} max={100} value={series.coverage} aria-label={label} />
+                            <b>{series.coverage.toFixed(1)}%</b>
+                            <small>
+                              {series.easyPercent === null
+                                ? "No zone data"
+                                : `${series.easyPercent.toFixed(1)}% of measured time in Z1–Z2`}
+                            </small>
+                            <ZoneStrip report={series} />
+                          </div>
+                        ),
+                      )}
                       <small>
-                        {series.easyPercent === null
-                          ? "No zone data"
-                          : `${series.easyPercent.toFixed(1)}% of measured time in Z1–Z2`}
+                        Coverage compares recorded zone time with moving time. Power excludes
+                        overlapping sweet spot time.
                       </small>
-                      <ZoneStrip report={series} />
-                    </div>
-                  ),
-                )}
-                <small>
-                  Coverage compares recorded zone time with moving time. Power excludes overlapping
-                  sweet spot time.
-                </small>
-              </section>
-            )}
-            {focused && (
-              <ActivityDetail
-                key={JSON.stringify(focused)}
-                session={session}
-                history={session.history}
-                exit={exit}
-                id={focused.id}
-                feet={feet}
-                fahrenheit={view.fahrenheit}
-                date={focused.start?.slice(0, 10) ?? week.days[focused.day] ?? week.oldest}
-                name={focused.name}
-                activity={focused}
-                mi={view.units === "mi"}
-                close={() => setDetail("")}
-              />
-            )}
-          </>
-        )}
+                    </section>
+                  }
+                />
+              ) : (
+                <TrainingWeek
+                  feet={feet}
+                  mi={view.units === "mi"}
+                  fahrenheit={view.fahrenheit}
+                  key={rangeKey}
+                  report={report}
+                  dates={week.days}
+                  open={setDetail}
+                  listOnly
+                />
+              )}
+              {focused && !view.analysis && (
+                <ActivityDetail
+                  key={JSON.stringify(focused)}
+                  session={session}
+                  history={session.history}
+                  exit={exit}
+                  id={focused.id}
+                  feet={feet}
+                  fahrenheit={view.fahrenheit}
+                  date={focused.start?.slice(0, 10) ?? week.days[focused.day] ?? week.oldest}
+                  name={focused.name}
+                  activity={focused}
+                  expand={() => {
+                    position.current = window.scrollY;
+                    setDetail("");
+                    update({
+                      analysis:
+                        (focused.start?.slice(0, 10) ?? week.days[focused.day] ?? week.oldest) +
+                        "~" +
+                        focused.id,
+                    });
+                  }}
+                  mi={view.units === "mi"}
+                  close={() => setDetail("")}
+                />
+              )}
+            </>
+          )}
+        </div>
         <footer className="sync-foot">
           <div className="sync-state">
             <div>

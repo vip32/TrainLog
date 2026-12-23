@@ -2,12 +2,22 @@ import { useState } from "react";
 import { references, sections } from "../application/week";
 import { type Dates, dateOf, earlier, later, planWeeks } from "../domain/calendar";
 import { fitnessDays, shiftDay } from "../domain/fitness";
-import { benchmark, bestEfforts, groups, referenceRange, type Season } from "../domain/performance";
-import { trainingReport, zoneReport } from "../domain/training";
+import {
+  benchmark,
+  bestEfforts,
+  durability,
+  efficiency,
+  groups,
+  referenceRange,
+  type Season,
+  signalCoverage,
+} from "../domain/performance";
+import { easyGap, trainingReport, zoneReport } from "../domain/training";
 import type { Activity } from "../domain/week";
 import { dayText, display, duration, Icon, Info } from "../ui/elements";
 import { scale, Trace } from "../ui/Trace";
 import { ZoneStrip } from "./ActivityAnalysis";
+import { Guidance } from "./Guidance";
 import { TargetProgress, useCalendar } from "./Planning";
 import { bounds, Comparison, fullDay, Notice, type PageProps, Switch, useRead } from "./reporting";
 
@@ -34,6 +44,7 @@ export function Insights(props: PageProps & { native: Season[] }) {
         <p role="status">Period coverage is incomplete. Comparisons may omit activities.</p>
       )}
       {tab === "Review" && <Trends props={props} wellness={wellness} model={endurance} run={run} />}
+      {(tab === "Review" || tab === "Recovery") && <Guidance props={props} />}
       {tab === "Performance" ? (
         <Performance props={props} run={run} />
       ) : (
@@ -53,7 +64,7 @@ export function Insights(props: PageProps & { native: Season[] }) {
     </>
   );
 }
-function Trends({
+export function Trends({
   props,
   wellness,
   model,
@@ -218,7 +229,7 @@ function TrendPlot({
     </div>
   );
 }
-function useWellness(props: PageProps, enabled: boolean) {
+export function useWellness(props: PageProps, enabled: boolean) {
   const { week, session } = props;
   const end = earlier(week.newest, week.today);
   const start = shiftDay(week.oldest, -1);
@@ -393,6 +404,52 @@ function Intensity({ props }: { props: PageProps }) {
   return (
     <>
       <Notice name="zone targets" source={cal} />
+      <div className="between report-top">
+        <h2>
+          Time in zones{" "}
+          <Info title="Zone groupings">
+            Native uses the zones recorded for each activity. Grouped combines Z1–2, Z3 and Z4 or
+            higher without assuming physiological thresholds. A custom easy-time target applies only
+            to this link and overrides calendar targets. Missing or ignored measurements never count
+            as easy time.
+          </Info>
+        </h2>
+        <div className="report-actions">
+          <Switch
+            options={["Native", "Grouped"] as const}
+            name="Zone grouping"
+            value={view.zoneMode ?? "Native"}
+            onChange={(zoneMode) => props.update({ zoneMode })}
+          />
+          <select
+            aria-label="Easy time target"
+            value={view.easyTarget ?? ""}
+            onChange={(e) =>
+              props.update({ easyTarget: e.target.value ? Number(e.target.value) : undefined })
+            }
+          >
+            <option value="">Calendar or observe</option>
+            <option value="0">Observe only</option>
+            {Array.from({ length: 100 }, (_, i) => i + 1).map((target) => (
+              <option key={target} value={target}>
+                {target}% easy
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      {panels.some(
+        ({ key, data }) =>
+          key !== "hr" &&
+          data.easyPercent != null &&
+          report.heartRate.easyPercent != null &&
+          Math.abs(data.easyPercent - report.heartRate.easyPercent) >= 10,
+      ) && (
+        <p>
+          Easy shares differ by at least 10 percentage points. Heart rate can lag changes in effort.
+          Compare sensor coverage and sport selection before drawing a conclusion.
+        </p>
+      )}
       <div className="report-grid zone-reports">
         {!props.view.section || props.view.section === "Review"
           ? cal.value && (
@@ -431,6 +488,8 @@ function Intensity({ props }: { props: PageProps }) {
               candidates[0].end >= week.newest
                 ? candidates[0]
                 : undefined);
+            const goal = view.easyTarget ?? target?.easy[key];
+            const gap = goal ? easyGap(data, goal) : null;
             return (
               <section key={key}>
                 <h2>
@@ -447,24 +506,36 @@ function Intensity({ props }: { props: PageProps }) {
                   {display(data.coverage, "%", 1)} coverage · {duration(data.measured / 60)}{" "}
                   measured
                 </p>
-                {target ? (
+                {goal ? (
                   <small>
-                    Target {target.easy[key]}% ·{" "}
+                    {view.easyTarget ? "Custom" : "Calendar"} target {goal}% ·{" "}
                     {signed(
-                      data.easyPercent == null ? null : data.easyPercent - (target.easy[key] ?? 0),
+                      data.easyPercent == null ? null : data.easyPercent - goal,
                       "percentage points",
                     )}
                   </small>
                 ) : (
                   <small>
-                    {cal.failed || cal.loading
-                      ? "Target unavailable"
-                      : candidates.length
-                        ? "Targets vary across this period."
-                        : "No period target"}
+                    {view.easyTarget === 0
+                      ? "Observe only"
+                      : cal.failed || cal.loading
+                        ? "Target unavailable"
+                        : candidates.length
+                          ? "Targets vary across this period."
+                          : "No period target"}
                   </small>
                 )}
-                <ZoneStrip report={data} expanded />
+                {!!goal && gap != null && data.measured > 0 && (
+                  <p>
+                    {gap > 0
+                      ? display(gap, "s", gap < 1 ? 2 : 0) + " below target at fixed measured time"
+                      : "Measured share meets the target."}{" "}
+                    {(data.coverage ?? 0) < 100 || props.partial
+                      ? "Partial coverage limits this comparison."
+                      : ""}
+                  </p>
+                )}
+                <ZoneStrip report={data} expanded mode={view.zoneMode} />
               </section>
             );
           })}
@@ -472,7 +543,7 @@ function Intensity({ props }: { props: PageProps }) {
     </>
   );
 }
-function useBenchmark(props: PageProps, run: boolean, days: number, enabled: boolean) {
+export function useBenchmark(props: PageProps, run: boolean, days: number, enabled: boolean) {
   const { week, activities, session, view } = props;
 
   const start = shiftDay(week.oldest, -days);
@@ -500,6 +571,11 @@ function Endurance({
   const { activities, view } = props;
   const { data, output, history } = model;
   const efforts = data ? [...data.matches.slice(0, 5).reverse(), data.current] : [];
+  const retention = durability(
+    [...activities, ...(history.value ?? [])]
+      .filter((a) => a.sport === (run ? "Running" : "Cycling"))
+      .sort((a, b) => dateOf(b).localeCompare(dateOf(a))),
+  );
   const rows = activities.filter((a) => !view.sport || a.sport === view.sport);
   return (
     <div className="report-grid">
@@ -510,7 +586,9 @@ function Endurance({
             <Info title="Aerobic benchmark">
               Latest eligible {run ? "run" : "ride"} of at least 30 minutes. Matches in the
               preceding {days} days use the same discipline and indoor status, duration within 25%
-              and heart rate within 5 bpm. Equipment, route and conditions can still differ.
+              and heart rate within 5 bpm. Known equipment or route conflicts are excluded. When
+              zone times are available, each signal must cover at least half the moving time.
+              Unknown coverage or less than 80% limits confidence.
             </Info>
           </h2>
           <span className="pill">{run ? "Running" : "Cycling"}</span>
@@ -534,6 +612,41 @@ function Endurance({
                   ? "No comparable activities in the previous " + days + " days."
                   : "Prior comparison unavailable."}
             </p>
+            <p>
+              {!signalCoverage(data.current)?.complete ||
+              data.matches.some((a) => !signalCoverage(a)?.complete)
+                ? "Limited or unknown sensor coverage. "
+                : ""}
+              Efficiency ·{" "}
+              {display(efficiency(data.current), run ? "km/h per bpm" : "W/bpm", run ? 3 : 2)} ·
+              Recorded decoupling {display(data.current.decoupling, "%", 1)}
+            </p>
+            <details>
+              <summary>
+                Matching evidence · {data.matches.length} included, {data.excluded.length} excluded
+              </summary>
+              <p>
+                {data.contextual} with matching equipment and route or indoor context. Unknown
+                equipment or routes reduce confidence. Open an activity to inspect steady-hour heart
+                rate drift.
+              </p>
+              {data.matches.map((a) => (
+                <p key={a.id}>
+                  <button className="text-button" type="button" onClick={() => props.open(a)}>
+                    {a.name} · {fullDay(dateOf(a))}
+                  </button>{" "}
+                  · {output(data.output(a))} · {display(a.heartRate, "bpm")}
+                </p>
+              ))}
+              {data.excluded.map(({ activity: a, reason }) => (
+                <p key={a.id}>
+                  <button className="text-button" type="button" onClick={() => props.open(a)}>
+                    {a.name}
+                  </button>{" "}
+                  · {reason}
+                </p>
+              ))}
+            </details>
             <TrendPlot
               label={run ? "Speed" : "Power"}
               values={efforts.map(data.output)}
@@ -555,8 +668,8 @@ function Endurance({
           </>
         ) : (
           <p>
-            No eligible {run ? "run" : "ride"} with both heart rate and {run ? "distance" : "power"}{" "}
-            in this period.
+            No eligible {run ? "run" : "ride"} with sufficient heart rate and{" "}
+            {run ? "distance" : "power"} data in this period.
           </p>
         )}
       </section>
@@ -571,6 +684,31 @@ function Endurance({
         <p className="figure">
           {duration(rows.reduce((n, a) => n + a.minutes, 0))} <small>moving</small>
         </p>
+        <h3>
+          Durability{" "}
+          <Info title="Durability">
+            Output per heartbeat on sessions lasting at least 90 minutes relative to 45–89 minutes.
+            Requires two of each on the same equipment and discipline, indoor setting and within 5
+            bpm of the latest long effort. Terrain and pacing can differ.
+          </Info>
+        </h3>
+        {retention ? (
+          <details>
+            <summary>
+              {display(retention.retention, "%", 1)} efficiency retained on longer sessions
+            </summary>
+            {[...retention.long, ...retention.short].map((a) => (
+              <p key={a.id}>
+                <button className="text-button" type="button" onClick={() => props.open(a)}>
+                  {fullDay(dateOf(a))} · {a.name}
+                </button>{" "}
+                · {duration(a.minutes)}
+              </p>
+            ))}
+          </details>
+        ) : (
+          <p>Need two comparable long and two shorter sessions with known equipment.</p>
+        )}
         {rows
           .slice()
           .sort((a, b) => b.minutes - a.minutes)
@@ -658,6 +796,11 @@ function Performance({ props, run }: { props: PageProps & { native: Season[] }; 
               onChange={(reference) => update({ reference })}
             />
           </div>
+          <small>
+            This {period} · {bounds(current.oldest, current.newest)}
+            <br />
+            {label(choice)} · {bounds(prior.oldest, prior.newest)}
+          </small>
           <Notice name="effort records" source={result} />
           {rows.length > 0 && (
             <div className="table-scroll report-table">

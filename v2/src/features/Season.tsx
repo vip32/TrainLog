@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { metrics, periodLabels, weekReport } from "../application/week";
 import { dateOf } from "../domain/calendar";
+import { csv, heightUnits, metresPerUnit } from "../domain/evidence";
 import { groups, type Season as Span, seasons } from "../domain/performance";
-import { dayText, display, distance, duration, elevation, Info } from "../ui/elements";
+import { dayText, display, duration, Info } from "../ui/elements";
+import { ExportCsv } from "./DisplayTools";
 import { bounds, Comparison, Notice, type PageProps, Switch, useRead } from "./reporting";
 import { ActivityTable, TotalCards, Types } from "./TrainingWeek";
+import { distance, elevation } from "./units";
 
 type Metric = (typeof metrics)[number];
 type Group = ReturnType<typeof groups>[number];
@@ -332,9 +335,47 @@ function SeasonReports({
         <Types rows={current} mi={mi} />
       </div>
       <section>
-        <h2>
-          {unit}s <span className="count">{items.length}</span>
-        </h2>
+        <div className="between report-top">
+          <h2>
+            {unit}s <span className="count">{items.length}</span>
+          </h2>
+          <ExportCsv
+            name={"season-" + active.key}
+            build={() =>
+              csv([
+                [
+                  "label",
+                  "start",
+                  "end",
+                  "count",
+                  "distance_" + (mi ? "mi" : "km"),
+                  "moving_seconds",
+                  "climb_" + (feet ? "ft" : "m"),
+                  "load",
+                  "activities_with_load",
+                ],
+                ...items
+                  .slice()
+                  .reverse()
+                  .map((g) => [
+                    label(g),
+                    g.oldest,
+                    g.newest,
+                    g.items.length,
+                    g.report.distance.value == null
+                      ? null
+                      : (g.report.distance.value / metresPerUnit(mi)).toFixed(3),
+                    Math.round(g.report.minutes * 60),
+                    g.report.elevation.value == null
+                      ? null
+                      : heightUnits(g.report.elevation.value, feet).toFixed(1),
+                    g.report.load,
+                    g.report.measured,
+                  ]),
+              ])
+            }
+          />
+        </div>
         <div className="table-scroll report-table">
           <table>
             <thead>

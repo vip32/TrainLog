@@ -35,6 +35,7 @@ export function zoneReport(rows: readonly Samples[], target?: number) {
     for (const { id, secs } of row.zones ?? []) {
       const zone = Number(/^Z([1-9])$/i.exec(id)?.[1]);
       if (!zone || !Number.isFinite(secs) || secs <= 0) continue;
+      while (bins.length < zone) bins.push(0);
       bins[zone - 1] = (bins[zone - 1] ?? 0) + secs;
       known += secs;
     }
@@ -74,4 +75,15 @@ export function trainingReport(rows: readonly Activity[], sport: SportFilter, le
       })),
     ),
   };
+}
+export function distribution(bins: number[], mode: "Grouped" | "Native") {
+  if (mode === "Native") return bins.map((seconds, i) => ({ label: "Z" + (i + 1), seconds }));
+  return [
+    { label: "Z1–2", seconds: (bins[0] ?? 0) + (bins[1] ?? 0) },
+    { label: "Z3", seconds: bins[2] ?? 0 },
+    { label: "Z4+", seconds: bins.slice(3).reduce((a, b) => a + b, 0) },
+  ];
+}
+export function easyGap(data: ReturnType<typeof zoneReport>, target: number) {
+  return Math.max(0, (data.measured * target) / 100 - (data.bins[0] ?? 0) - (data.bins[1] ?? 0));
 }

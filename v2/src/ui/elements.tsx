@@ -151,12 +151,6 @@ export const display = (v: number | null | undefined, unit = "", digits = 0) =>
     ? "—"
     : v.toLocaleString("en-GB", { minimumFractionDigits: digits, maximumFractionDigits: digits }) +
       (unit ? ` ${unit}` : "");
-export const distance = (metres: number | null | undefined, mi = false) =>
-  metres == null || metres < 0
-    ? "—"
-    : display(metres / (mi ? 1609.344 : 1000), mi ? "mi" : "km", 1);
-export const elevation = (metres: number | null | undefined, mi = false) =>
-  metres == null || metres < 0 ? "—" : display(metres * (mi ? 3.28084 : 1), mi ? "ft" : "m");
 export const duration = (value: number) => {
   const minutes = Math.round(value);
   if (value > 0 && minutes === 0) return "<1m";

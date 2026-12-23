@@ -113,30 +113,71 @@ export function planWeeks(
         weekStart(e.start) === start &&
         (sport === "All" || e.sport === sport),
     );
-    const duplicates = new Set(targets.map((e) => e.sport)).size !== targets.length;
+    const duplicates =
+      new Set(targets.map((e) => e.sport)).size !== targets.length ||
+      (targets.length > 1 && targets.some((t) => t.sport === "All"));
     const goals = duplicates ? [] : targets;
     const actual = activities.filter(
       (a) => within(a, { oldest, newest }) && (sport === "All" || sport === a.sport),
     );
-    const matched = actual.filter((a) => goals.some((t) => t.sport === a.sport));
+    const matched = actual.filter((a) =>
+      goals.some((t) => t.sport === "All" || t.sport === a.sport),
+    );
     const days = daysBetween(oldest, newest) + 1;
     const measures = (key: "minutes" | "distance" | "load") => {
       const applicable = goals.filter((t) => t[key] > 0);
       const total = applicable.reduce((n, t) => n + t[key], 0);
       const values = matched
-        .filter((a) => applicable.some((t) => t.sport === a.sport))
+        .filter((a) => applicable.some((t) => t.sport === "All" || t.sport === a.sport))
         .map((a) => (key === "distance" ? a.distanceMetres : a[key]));
       const done = values.every((v) => v != null && v >= 0)
         ? values.reduce<number>((n, v) => n + (v ?? 0), 0)
         : null;
-      // Allocate the difference between rounded cumulative shares, so adjacent slices reconcile.
-      const before = daysBetween(start, oldest);
-      const estimate = applicable.reduce(
-        (n, t) =>
-          n + Math.round((t[key] * (before + days)) / 7) - Math.round((t[key] * before) / 7),
-        0,
-      );
-      return { total, estimate: days === 7 ? total : estimate, done };
+      const full = actual.map((a) => (key === "distance" ? a.distanceMetres : a[key]));
+      const period = full.every((v) => v != null && v >= 0)
+        ? full.reduce<number>((n, v) => n + (v ?? 0), 0)
+        : null;
+      // Reserve dated allocations first. Apportion only the remainder among
+      // unallocated days. Cumulative rounding preserves the weekly total.
+      let dated = 0;
+      const estimate = applicable.reduce((sum, t) => {
+        const allocations = Array<number>(7).fill(0);
+        const plan = items.filter(
+          (e) =>
+            e.category === "WORKOUT" &&
+            e.start >= start &&
+            e.start <= end &&
+            (t.sport === "All" || t.sport === e.sport) &&
+            e[key] > 0,
+        );
+        for (const e of plan) {
+          const i = daysBetween(start, e.start);
+          allocations[i] = (allocations[i] ?? 0) + e[key];
+        }
+        const planned = allocations.reduce((a, b) => a + b, 0);
+        if (planned > t[key] || (planned < t[key] && allocations.every((n) => n > 0)))
+          allocations.fill(0);
+        const remainder = t[key] - allocations.reduce((a, b) => a + b, 0);
+        if (!remainder) dated++;
+        const free = allocations.filter((n) => !n).length;
+        const cumulative = (count: number) => {
+          const slice = allocations.slice(0, count);
+          const n = slice.filter((v) => !v).length;
+          return (
+            slice.reduce((a, b) => a + b, 0) +
+            (n === free ? remainder : Math.min(remainder, Math.round((remainder * n) / free)))
+          );
+        };
+        const before = daysBetween(start, oldest);
+        return sum + cumulative(before + days) - cumulative(before);
+      }, 0);
+      return {
+        total,
+        estimate: days === 7 ? total : estimate,
+        done,
+        period,
+        estimated: days < 7 && dated < applicable.length,
+      };
     };
     rows.push({
       start,
@@ -199,4 +240,25 @@ export function draftWeeks(
               : "Proposed",
     };
   });
+}
+export function attainment(
+  weeks: ReturnType<typeof planWeeks>,
+  key: "minutes" | "distance" | "load",
+) {
+  const targets = weeks.filter((w) => w[key].total > 0);
+  const total = targets.reduce((n, w) => n + w[key].estimate, 0);
+  const done = targets.every((w) => w[key].done != null)
+    ? targets.reduce((n, w) => n + (w[key].done ?? 0), 0)
+    : null;
+  const period = weeks.every((w) => w[key].period != null)
+    ? weeks.reduce((n, w) => n + (w[key].period ?? 0), 0)
+    : null;
+  return {
+    covered: targets.length,
+    total,
+    done,
+    period,
+    percent: done != null && total ? (100 * done) / total : null,
+    estimated: targets.some((w) => w[key].estimated),
+  };
 }

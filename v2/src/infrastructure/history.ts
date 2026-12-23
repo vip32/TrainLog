@@ -1,6 +1,7 @@
 import type { History, Policy, Progress } from "../application/connection";
 import { earlier, later } from "../domain/calendar";
 import { calendarWeek, rollingRange } from "../domain/calendarWeek";
+import { shiftDay } from "../domain/fitness";
 import {
   AccessDenied,
   type ActivityAuth,
@@ -375,7 +376,8 @@ export function createHistory(
     async records(range, requestSignal, force) {
       const signal = AbortSignal.any([requestSignal, stop]);
       const rows = new Map<string, Summary>();
-      let stale = false,
+      let checkedAt = Date.now(),
+        stale = false,
         partial = false;
       const today = calendarWeek().today;
       let first = range.oldest;
@@ -409,7 +411,8 @@ export function createHistory(
           !saved ||
           saved.partial ||
           force ||
-          Date.now() - saved.checkedAt > (newest < today ? 86400000 : 60000)
+          Date.now() - saved.checkedAt >
+            (newest < today ? (newest >= shiftDay(today, -35) ? 3600000 : 86400000) : 60000)
         ) {
           try {
             if (!owner()) throw new ReadFailure("offline");
@@ -432,6 +435,7 @@ export function createHistory(
           }
         }
         if (!batch) throw new ReadFailure("partial");
+        checkedAt = Math.min(checkedAt, batch.checkedAt);
         partial ||= !!batch.partial;
         for (const row of batch.rows) if (!rows.has(row.id)) rows.set(row.id, row);
       }
@@ -440,7 +444,7 @@ export function createHistory(
         range.newest,
         1 + (Date.parse(range.newest) - Date.parse(first)) / 86400000,
       );
-      return { value: toWeek([...rows.values()], days), stale, partial };
+      return { value: toWeek([...rows.values()], days), checkedAt, stale, partial };
     },
     async wellness(oldest, newest, requestSignal, force) {
       const athlete = owner();
@@ -455,7 +459,15 @@ export function createHistory(
       const map = (row: NonNullable<typeof saved>) => ({
         readings: row.value
           .filter((r) => r.id >= oldest && r.id <= newest)
-          .map((r) => ({ date: r.id, fitness: r.ctl, fatigue: r.atl })),
+          .map((r) => ({
+            date: r.id,
+            fitness: r.ctl,
+            fatigue: r.atl,
+            subjective: r.fatigue,
+            sleep: r.sleepSecs,
+            restingHR: r.restingHR,
+            hrv: r.hrv,
+          })),
         checkedAt: row.checkedAt,
       });
       signal.throwIfAborted();

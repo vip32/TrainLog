@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  attainment,
   type CalendarItem,
   calendarItems,
   draftWeeks,
@@ -7,8 +8,9 @@ import {
   weekStart,
 } from "../domain/calendar";
 import { shiftDay } from "../domain/fitness";
-import { display, distance, duration, Info, Modal } from "../ui/elements";
+import { display, duration, Info, Modal } from "../ui/elements";
 import { bounds, fullDay, Notice, type PageProps, useRead } from "./reporting";
+import { distance } from "./units";
 export function useCalendar(props: PageProps) {
   const { week, session } = props;
   const oldest = shiftDay(weekStart(week.oldest), -365),
@@ -363,12 +365,15 @@ export function TargetProgress({
     <section>
       <h2>Target progress</h2>
       {(["minutes", "distance", "load"] as const).map((key, i) => {
-        const values = weeks.filter((w) => w[key].total > 0);
-        const total = values.reduce((n, w) => n + w[key].estimate, 0);
-        const done =
-          partial || values.some((w) => w[key].done == null)
-            ? null
-            : values.reduce((n, w) => n + (w[key].done ?? 0), 0);
+        const {
+          total,
+          done: observed,
+          covered,
+          period,
+          percent,
+          estimated,
+        } = attainment(weeks, key);
+        const done = partial ? null : observed;
         const fmt = (n: number | null) =>
           n == null
             ? "—"
@@ -382,20 +387,24 @@ export function TargetProgress({
             <div className="between">
               <strong>{["Moving time", "Distance", "Training load"][i]}</strong>
               <span>
-                {total
-                  ? fmt(done) + " / " + fmt(total) + (values.some((w) => w.partial) ? " est." : "")
-                  : "No target"}
+                {total ? fmt(done) + " / " + fmt(total) + (estimated ? " est." : "") : "No target"}
               </span>
             </div>
             {total > 0 && done != null && (
               <progress aria-label={key + " progress"} value={Math.min(done, total)} max={total} />
             )}
+            {total > 0 && (
+              <small>
+                {done != null ? display(percent, "%", 1) + " · " : ""}
+                {covered}/{weeks.length} weeks targeted · Period {fmt(period)}
+              </small>
+            )}
           </div>
         );
       })}
       <small>
-        Only targeted sports and dates count. Estimates split a weekly target evenly across its
-        days.
+        Only targeted sports and dates count. Dated workouts are counted first. Estimates spread the
+        balance over unallocated days.
       </small>
     </section>
   );

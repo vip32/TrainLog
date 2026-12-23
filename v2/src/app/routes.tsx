@@ -13,6 +13,7 @@ import type { Connection } from "../application/connection";
 import {
   appearances,
   dayRanges,
+  layoutOf,
   metrics,
   references,
   sections,
@@ -27,6 +28,28 @@ type Props = { session: Connection; onExit: (expired: boolean, failed: boolean) 
 function validateSearch(input: Record<string, unknown>): View {
   const { sport, period, first, date } = input;
   const result: View = {};
+  if (typeof input.layout === "string" && input.layout.length < 150)
+    result.layout = layoutOf(input.layout).join(".");
+  if (typeof input.analysis === "string" && /^\d{4}-\d\d-\d\d~[\w-]{1,80}$/.test(input.analysis)) {
+    const d = input.analysis.slice(0, 10);
+    if (
+      d >= "1900-01-01" &&
+      d <= calendarWeek().today &&
+      Number.isFinite(Date.parse(d)) &&
+      new Date(d).toISOString().slice(0, 10) === d
+    )
+      result.analysis = input.analysis;
+  }
+  if (input.zoneMode === "Grouped") result.zoneMode = "Grouped";
+  if (input.assessment === true) result.assessment = true;
+  if (
+    typeof input.easyTarget === "number" &&
+    Number.isInteger(input.easyTarget) &&
+    input.easyTarget >= 0 &&
+    input.easyTarget <= 100
+  )
+    result.easyTarget = input.easyTarget;
+  result.overviewMetric = metrics.find((m) => m === input.overviewMetric);
   if (input.units === "mi") result.units = "mi";
   if (typeof input.span === "number" && dayRanges.includes(input.span)) result.span = input.span;
   const through = input.through;
@@ -140,7 +163,7 @@ function Shell() {
       to={route}
       onClick={() => setOpen(false)}
       activeOptions={{ exact: true }}
-      search={view}
+      search={{ ...view, analysis: undefined }}
     >
       {route === "/profile" && <Icon name="person" />}
       {route === "/planning" && <Icon name="calendar" />}
@@ -156,6 +179,9 @@ function Shell() {
       page={page}
       view={view}
       update={update}
+      insights={(section) =>
+        void navigate({ to: "/insights", search: { ...view, section, analysis: undefined } })
+      }
       navigation={
         <nav aria-label="Main">
           {link("/")}

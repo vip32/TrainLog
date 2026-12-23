@@ -1,11 +1,14 @@
 import type { Activity } from "./week";
 
-export const methods = {
-  fitness: "daily-provider-load-v1",
-  zones: "native-moving-coverage-v1",
-  steady: "middle-hour-v1",
-} as const;
-export type Reading = { date: string; fitness?: number | null; fatigue?: number | null };
+export type Reading = {
+  subjective?: number | null;
+  sleep?: number | null;
+  restingHR?: number | null;
+  hrv?: number | null;
+  date: string;
+  fitness?: number | null;
+  fatigue?: number | null;
+};
 export const bands = [
   { label: "Transition", min: 20, description: "Above +20", color: "var(--gold)" },
   { label: "Fresh", min: 5, description: "Above +5 to +20", color: "var(--blue)" },

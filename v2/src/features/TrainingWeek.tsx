@@ -1,17 +1,11 @@
-import { type ReactNode, useState } from "react";
-import type { WeekReport } from "../application/week";
+import { Fragment, type ReactNode, useState } from "react";
+import { layoutOf, type WeekReport, type Widget } from "../application/week";
+import { activityCsv } from "../domain/evidence";
 import type { Activity } from "../domain/week";
-import {
-  dayText,
-  display,
-  distance,
-  elevation,
-  Icon,
-  Info,
-  Stat,
-  duration as time,
-} from "../ui/elements";
+import { dayText, display, Icon, Info, Stat, duration as time } from "../ui/elements";
+import { ExportCsv } from "./DisplayTools";
 import { ProfileChart } from "./ProfileChart";
+import { distance, elevation } from "./units";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export function Header({ label, children }: { label: string; children?: ReactNode }) {
@@ -123,7 +117,9 @@ export function ActivityTable({
   feet = mi,
   open,
   search,
+  fahrenheit = false,
 }: {
+  fahrenheit?: boolean;
   rows: readonly Activity[];
   dates: string[];
   mi: boolean;
@@ -131,6 +127,9 @@ export function ActivityTable({
   open?: (id: string) => void;
   search: boolean;
 }) {
+  const [type, setType] = useState("");
+  const [signal, setSignal] = useState("");
+  const types = [...new Set(rows.map((a) => a.discipline ?? a.sport))].sort();
   const [query, filter] = useState("");
   const [{ key, desc }, sort] = useState<{ key: SortKey; desc: boolean }>({
     key: "start",
@@ -140,10 +139,19 @@ export function ActivityTable({
     .filter(
       (a) =>
         !search ||
-        [a.name, a.sport, a.discipline]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
+        ((!type || (a.discipline ?? a.sport) === type) &&
+          (!signal ||
+            (signal === "power"
+              ? a.watts != null
+              : signal === "hr"
+                ? a.heartRate != null
+                : signal === "missing"
+                  ? a.load == null
+                  : a.indoor)) &&
+          [a.name, a.sport, a.discipline]
+            .join(" ")
+            .toLowerCase()
+            .includes(query.trim().toLowerCase())),
     )
     .sort((a, b) => {
       const field = (a: Activity) =>
@@ -165,13 +173,41 @@ export function ActivityTable({
           {search ? "All activities" : "Activities"} <span className="count">{visible.length}</span>
         </h2>
         {search && (
-          <input
-            type="search"
-            aria-label="Search activities"
-            placeholder="Search activities"
-            value={query}
-            onChange={(e) => filter(e.target.value)}
-          />
+          <div className="activity-filters">
+            <input
+              type="search"
+              aria-label="Search activities"
+              placeholder="Search activities"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+            />
+            <select
+              aria-label="Activity type"
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+            >
+              <option value="">All types</option>
+              {types.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Activity filter"
+              value={signal}
+              onChange={(e) => setSignal(e.target.value)}
+            >
+              <option value="">All activities</option>
+              <option value="power">With power</option>
+              <option value="hr">With heart rate</option>
+              <option value="missing">Missing load</option>
+              <option value="indoor">Indoor</option>
+            </select>
+            <ExportCsv
+              name={"activities-" + dates[0]}
+              disabled={!visible.length}
+              build={() => activityCsv(visible, mi, feet, fahrenheit)}
+            />
+          </div>
         )}
       </div>
       {!visible.length ? (
@@ -263,12 +299,18 @@ export function TrainingWeek({
   open,
   dates,
   listOnly = false,
+  layout,
+  slots,
+  fahrenheit,
   mi = false,
   feet = mi,
 }: {
   report: WeekReport;
   dates?: string[];
   listOnly?: boolean;
+  layout?: string;
+  fahrenheit?: boolean;
+  slots?: Partial<Record<Widget, ReactNode>>;
   mi?: boolean;
   feet?: boolean;
   open?: (id: string) => void;
@@ -294,74 +336,82 @@ export function TrainingWeek({
     dates?.map((date) =>
       dates.length === 7 ? dateFormat.format(new Date(date)) : date.slice(8),
     ) ?? labels;
+  const cards: Partial<Record<Widget, ReactNode>> = {
+    ...slots,
+    totals: <TotalCards w={w} mi={mi} feet={feet} />,
+    daily: (
+      <div className={dense ? "panels extended" : "panels"}>
+        <section>
+          <h2>
+            Daily duration{" "}
+            <Info title="Daily duration">
+              Moving time per calendar day for the selected sport. Longer periods include a day
+              selector.
+            </Info>
+          </h2>
+          {dense && (
+            <p className="picked-day">
+              {dayLabel(day)} · {time(w.days[day] ?? 0)}
+            </p>
+          )}
+          <div className="chart-scroll">
+            <ol className="bars">
+              {ticks.map((label, i) => {
+                const minutes = w.days[i] ?? 0;
+                return (
+                  <li
+                    key={label}
+                    className={dense && i === day ? "picked" : undefined}
+                    aria-label={`${dayLabel(i)} · ${time(minutes)}`}
+                  >
+                    <div className="bar" style={{ height: (minutes / max) * 150 }}>
+                      {!dense && <span>{minutes ? time(minutes) : "—"}</span>}
+                    </div>
+                    <span className="tick">{label}</span>
+                  </li>
+                );
+              })}
+            </ol>
+            {dense && (
+              <input
+                type="range"
+                min="0"
+                max={ticks.length - 1}
+                value={day}
+                aria-label="Inspect daily duration"
+                aria-valuetext={`${dayLabel(day)} · ${time(w.days[day] ?? 0)}`}
+                onChange={(e) => pick(e.currentTarget.valueAsNumber)}
+              />
+            )}
+          </div>
+        </section>
+        <Types rows={w.activities} mi={mi} />
+      </div>
+    ),
+    activities: dates ? (
+      <ActivityTable
+        dates={dates}
+        rows={w.activities}
+        open={open}
+        search={listOnly}
+        fahrenheit={fahrenheit}
+        mi={mi}
+        feet={feet}
+      />
+    ) : (
+      <ul>
+        {w.activities.map((a) => (
+          <li key={a.id}>{a.name}</li>
+        ))}
+      </ul>
+    ),
+  };
+  const order: Widget[] = listOnly ? ["totals", "activities"] : layoutOf(layout);
   return (
     <>
-      <TotalCards w={w} mi={mi} feet={feet} />
-      {!listOnly && (
-        <div className={dense ? "panels extended" : "panels"}>
-          <section>
-            <h2>
-              Daily duration{" "}
-              <Info title="Daily duration">
-                Moving time per calendar day for the selected sport. Longer periods include a day
-                selector.
-              </Info>
-            </h2>
-            {dense && (
-              <p className="picked-day">
-                {dayLabel(day)} · {time(w.days[day] ?? 0)}
-              </p>
-            )}
-            <div className="chart-scroll">
-              <ol className="bars">
-                {ticks.map((label, i) => {
-                  const minutes = w.days[i] ?? 0;
-                  return (
-                    <li
-                      key={label}
-                      className={dense && i === day ? "picked" : undefined}
-                      aria-label={`${dayLabel(i)} · ${time(minutes)}`}
-                    >
-                      <div className="bar" style={{ height: (minutes / max) * 150 }}>
-                        {!dense && <span>{minutes ? time(minutes) : "—"}</span>}
-                      </div>
-                      <span className="tick">{label}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-              {dense && (
-                <input
-                  type="range"
-                  min="0"
-                  max={ticks.length - 1}
-                  value={day}
-                  aria-label="Inspect daily duration"
-                  aria-valuetext={`${dayLabel(day)} · ${time(w.days[day] ?? 0)}`}
-                  onChange={(e) => pick(e.currentTarget.valueAsNumber)}
-                />
-              )}
-            </div>
-          </section>
-          <Types rows={w.activities} mi={mi} />
-        </div>
-      )}
-      {dates ? (
-        <ActivityTable
-          dates={dates}
-          rows={w.activities}
-          open={open}
-          search={listOnly}
-          mi={mi}
-          feet={feet}
-        />
-      ) : (
-        <ul>
-          {w.activities.map((a) => (
-            <li key={a.id}>{a.name}</li>
-          ))}
-        </ul>
-      )}
+      {order.map((key) => (
+        <Fragment key={key}>{cards[key]}</Fragment>
+      ))}
     </>
   );
 }

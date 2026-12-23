@@ -15,7 +15,7 @@
     "lint": "biome ci src tests scripts vite.config.ts",
     "check:layers": "node scripts/boundaries.mjs",
     "test": "tsx --test tests/*.test.ts",
-    "test:browser": "node tests/browser.mjs && node tests/authentication.mjs",
+    "test:browser": "node tests/browser.mjs && node tests/authentication.mjs && node tests/parity.mjs",
     "check": "npm run lint && npm run check:layers && npm run test && npm run build && npm run build:fixtures && npm run test:browser"
   },
   "dependencies": {

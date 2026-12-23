@@ -126,6 +126,28 @@ export function bestEfforts(
     return [{ step, ...winners }];
   });
 }
+// Zone seconds are a recording coverage proxy. An absent breakdown is unknown.
+export function signalCoverage(a: Activity) {
+  if (!(a.minutes > 0)) return null;
+  const output =
+    a.sport === "Cycling"
+      ? a.zones?.filter((z) => /^Z[1-9]$/i.test(z.id)).map((z) => z.secs)
+      : a.paceZones;
+  const fractions = [a.hrZones, output].map((values) =>
+    values?.length
+      ? Math.min(
+          1,
+          values.reduce<number>((n, t) => n + (t && t > 0 && Number.isFinite(t) ? t : 0), 0) /
+            (a.minutes * 60),
+        )
+      : null,
+  );
+  const known = fractions.filter((n) => n != null);
+  return {
+    sparse: known.some((n) => n < 0.5),
+    complete: known.length === 2 && known.every((n) => n >= 0.8),
+  };
+}
 export function benchmark(rows: Activity[], range: Dates, lookback: number, run: boolean) {
   const output = (a: Activity) =>
     run
@@ -140,6 +162,7 @@ export function benchmark(rows: Activity[], range: Dates, lookback: number, run:
       (a) =>
         a.sport === (run ? "Running" : "Cycling") &&
         a.minutes >= 30 &&
+        !signalCoverage(a)?.sparse &&
         !a.ignoreHeart &&
         (a.heartRate ?? 0) > 0 &&
         output(a) > 0,
@@ -147,21 +170,87 @@ export function benchmark(rows: Activity[], range: Dates, lookback: number, run:
     .sort((a, b) => (b.start ?? "").localeCompare(a.start ?? ""));
   const current = valid.find((a) => within(a, range));
   if (!current) return null;
-  const matches = valid.filter(
+  const excluded: { activity: Activity; reason: string }[] = [];
+  const candidates = rows.filter(
     (a) =>
-      a.discipline === current.discipline &&
-      a.indoor === current.indoor &&
+      a.sport === current.sport &&
       dateOf(a) < dateOf(current) &&
-      dateOf(a) >= shiftDay(dateOf(current), -lookback) &&
-      Math.abs((a.heartRate ?? 0) - (current.heartRate ?? 0)) <= 5 &&
-      Math.abs(a.minutes - current.minutes) <= current.minutes * 0.25,
+      dateOf(a) >= shiftDay(dateOf(current), -lookback),
   );
+  const usable = new Set(valid);
+  const matches = candidates
+    .filter((a) => {
+      const reason = !usable.has(a)
+        ? signalCoverage(a)?.sparse
+          ? "Under 50% recorded signal coverage"
+          : "Missing signal or under 30 min"
+        : a.discipline !== current.discipline
+          ? "Discipline"
+          : a.indoor !== current.indoor
+            ? "Indoor setting"
+            : a.equipment && current.equipment && a.equipment !== current.equipment
+              ? "Equipment"
+              : a.route && current.route && a.route !== current.route
+                ? "Route"
+                : Math.abs((a.heartRate ?? 0) - (current.heartRate ?? 0)) > 5
+                  ? "Heart rate"
+                  : Math.abs(a.minutes - current.minutes) > current.minutes * 0.25
+                    ? "Duration"
+                    : "";
+      if (reason) excluded.push({ activity: a, reason });
+      return !reason;
+    })
+    .sort((a, b) => (b.start ?? "").localeCompare(a.start ?? ""));
+  const contextual = matches.filter(
+    (a) => a.equipment && current.equipment && (current.indoor || (a.route && current.route)),
+  ).length;
   const mean = matches.length ? matches.reduce((n, a) => n + output(a), 0) / matches.length : null;
   return {
     current,
     matches,
+    excluded,
+    contextual,
     output,
     mean,
     change: mean ? (output(current) / mean - 1) * 100 : null,
   };
+}
+export function efficiency(a: Activity) {
+  if (
+    signalCoverage(a)?.sparse ||
+    a.ignoreHeart ||
+    !a.heartRate ||
+    a.heartRate < 0 ||
+    a.minutes < 30
+  )
+    return null;
+  const output =
+    a.sport === "Running" && !a.ignorePace && a.distanceMetres
+      ? (a.distanceMetres * 0.06) / a.minutes
+      : a.sport === "Cycling" && !a.ignorePower
+        ? a.watts
+        : null;
+  return output && output > 0 ? output / a.heartRate : null;
+}
+// Cross-session retention is separate from sensor drift within one steady hour.
+export function durability(rows: Activity[]) {
+  const reference = rows.find((a) => efficiency(a) && a.minutes >= 90 && a.equipment);
+  if (!reference) return null;
+  const comparable = rows.filter(
+    (a) =>
+      a.minutes >= 45 &&
+      a.equipment === reference.equipment &&
+      (!a.route || !reference.route || a.route === reference.route) &&
+      a.sport === reference.sport &&
+      a.discipline === reference.discipline &&
+      a.indoor === reference.indoor &&
+      Math.abs((a.heartRate ?? 0) - (reference.heartRate ?? 0)) <= 5 &&
+      efficiency(a) != null,
+  );
+  const short = comparable.filter((a) => a.minutes < 90),
+    long = comparable.filter((a) => a.minutes >= 90);
+  if (short.length < 2 || long.length < 2) return null;
+  const mean = (sample: Activity[]) =>
+    sample.reduce((n, a) => n + (efficiency(a) ?? 0), 0) / sample.length;
+  return { short, long, retention: (100 * mean(long)) / mean(short) };
 }

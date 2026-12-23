@@ -255,6 +255,7 @@ export function ActivityDetail({
   id,
   date,
   name,
+  expand,
   activity,
   mi,
   feet,
@@ -264,6 +265,7 @@ export function ActivityDetail({
   id: string;
   date: string;
   name: string;
+  expand?: () => void;
   activity: Activity;
   mi: boolean;
   feet?: boolean;
@@ -286,8 +288,8 @@ export function ActivityDetail({
       });
     return () => controller.abort();
   }, [id, date, history, session, exit]);
-  return (
-    <Modal wide title={name} close={close}>
+  const content = (
+    <>
       <p>
         {dayText(date)} {date.slice(0, 4)} · {activity.sport} · {activity.discipline}
       </p>
@@ -299,6 +301,19 @@ export function ActivityDetail({
         fahrenheit={fahrenheit}
       />
       {!result && <p>{error ? "Activity details unavailable." : "Loading activity details…"}</p>}
+    </>
+  );
+  return expand ? (
+    <Modal wide title={name} close={close}>
+      <button className="text-button" type="button" onClick={expand}>
+        Open full analysis →
+      </button>
+      {content}
     </Modal>
+  ) : (
+    <section className="detail full-analysis">
+      <h1>{name}</h1>
+      {content}
+    </section>
   );
 }

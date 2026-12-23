@@ -64,7 +64,7 @@ export type Wellness = {
   stale?: boolean;
   unavailable?: boolean;
 };
-export type Data<T> = { value: T; stale?: boolean; partial?: boolean };
+export type Data<T> = { value: T; checkedAt?: number; stale?: boolean; partial?: boolean };
 export type AthleteProfile = {
   id: string;
   name?: string | null;

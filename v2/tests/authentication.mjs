@@ -99,6 +99,10 @@ async function setup(browser, folder, base, profile) {
         assert.equal(req.method(), "GET");
         return route.fulfill({ headers, json: mock.markers ?? [] });
       }
+      if (["/api/v1/athlete/0/wellness", "/api/v1/athlete/0/events"].includes(url.pathname)) {
+        assert.equal(req.method(), "GET");
+        return route.fulfill({ headers, json: [] });
+      }
       if (url.pathname === "/api/v1/athlete/0/activities") {
         assert.equal(req.method(), "GET");
         const auth =
@@ -261,9 +265,11 @@ async function keySignIn(browser, base, folder = "dist") {
   assert.equal(await page.getByRole("checkbox").isChecked(), false);
   if (base === loopback) {
     await page.evaluate(() => localStorage.setItem("velolog-api-key", "synthetic-legacy"));
+    await page.evaluate((slot) => localStorage.setItem(slot, "unsupported-key-only"), personalSlot);
     await page.reload();
     await page.locator("#credential").waitFor();
     assert.equal(mock.reads.length, 0);
+    await page.evaluate((slot) => localStorage.removeItem(slot), personalSlot);
     mock.status = 401;
     await connect(page, true);
     await page.getByText(/Access denied/).waitFor();
@@ -452,6 +458,13 @@ async function dashboard(browser) {
   await loaded(page);
   assert.equal(await page.locator("tbody tr").count(), 1);
   await page.getByLabel("Search activities").fill("");
+  await page.getByLabel("Activity type").selectOption("Gravel");
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  const csv = page.waitForEvent("download");
+  await click(page, "Export CSV");
+  const file = await csv;
+  assert.match(file.suggestedFilename(), /activities.*\.csv/);
+  await page.getByLabel("Activity type").selectOption("");
   await click(page, "Distance");
   assert.match(await page.locator("tbody tr").first().innerText(), /Morning spin/);
   await choose("Sport", "Running");
@@ -533,11 +546,34 @@ async function dashboard(browser) {
   await fitness.press("ArrowLeft");
   await page.getByText("Morning spin").waitFor();
   await snap("fitness");
+  const timelineStart = performance.now();
   await page.getByText("Morning spin").click();
   await popup.getByRole("slider", { name: "Inspect interval" }).waitFor();
   await page.getByText(/5.0 % at 150 W/).waitFor();
+  console.log("ms to dense timeline", Math.round(performance.now() - timelineStart));
   await snap("analysis");
-  await click(page, "Close details");
+  await popup.getByRole("slider", { name: "Inspect power timeline" }).press("ArrowRight");
+  await click(page, "Open full analysis →");
+  await page.locator(".full-analysis").getByRole("heading", { name: "Morning spin" }).waitFor();
+  assert.ok(page.url().includes("analysis="));
+  await page.reload();
+  await page
+    .locator(".full-analysis")
+    .getByRole("slider", { name: "Inspect heart rate timeline" })
+    .waitFor();
+  const power = page
+    .locator(".full-analysis")
+    .getByRole("slider", { name: "Inspect power timeline" });
+  const heart = page
+    .locator(".full-analysis")
+    .getByRole("slider", { name: "Inspect heart rate timeline" });
+  await power.press("Home");
+  const firstSample = await heart.getAttribute("aria-valuetext");
+  await power.press("End");
+  assert.notEqual(await heart.getAttribute("aria-valuetext"), firstSample);
+  assert.equal(await heart.inputValue(), "239");
+  await snap("full");
+  await page.getByRole("button", { name: /Back to dashboard/ }).click();
   await click(page, "7 days");
   await page.getByText("7 of 7 days with both readings").waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -550,7 +586,15 @@ async function dashboard(browser) {
   await choose("Training period", { label: "Fortnight" });
   await choose("Auto-refresh", "10");
   assert.equal(new URLSearchParams(page.url().split("?").at(-1)).get("period"), "fortnight");
+  await click(page, "Move Activities up");
+  await page.getByRole("checkbox", { name: "Period trend" }).uncheck();
+  await click(page, "Inspect diagnostics");
+  assert.doesNotMatch(
+    await page.locator(".diagnostic").innerText(),
+    /synthetic|Morning spin|Bearer/,
+  );
   await snap("settings-mobile");
+  await click(page, "Reset order");
   await fits();
   await link("Overview");
   await page.locator(".bars li").nth(13).waitFor();
@@ -707,7 +751,17 @@ async function dashboard(browser) {
   await page.getByRole("slider", { name: "Inspect form" }).press("ArrowLeft");
   await page.getByRole("slider", { name: "Inspect power" }).waitFor();
   await page.locator(".zone-reports details[open]").first().waitFor();
+  await page.getByText("Insufficient evidence", { exact: true }).waitFor();
+  await click(page, "Show combined assessment");
+  await click(page, "Grouped");
+  await page.getByLabel("Easy time target").selectOption("80");
+  await page
+    .getByText(/Custom target 80%/)
+    .first()
+    .waitFor();
   await snap("insights");
+  await page.getByLabel("Easy time target").selectOption("0");
+  await page.locator(".zone-reports small").filter({ hasText: "Observe only" }).first().waitFor();
   await page.getByRole("button", { name: /^Endurance .*similar HR/ }).click();
   await page.getByRole("heading", { name: /Aerobic benchmark/ }).waitFor();
   await click(page, "Review");
@@ -790,6 +844,11 @@ async function dashboard(browser) {
   await page.getByRole("button", { name: "This month" }).waitFor();
   await link("Insights");
   await page.getByRole("button", { name: "Last month" }).waitFor();
+  await link("Overview");
+  await page.getByRole("button", { name: "See evidence →" }).waitFor();
+  await snap("overview-ready");
+  await click(page, "See evidence →");
+  await page.getByRole("button", { name: "Recovery", exact: true, pressed: true }).waitFor();
   await page.context().close();
   console.log("Dashboard passed sport filters, periods, navigation, reload and mobile layout");
 }
@@ -1106,7 +1165,9 @@ async function allHistory(browser, oauth = false) {
       }
     }, oauth);
   const saved = await inspect();
-  assert.equal(saved.entries.length, 14);
+  const scoped = saved.entries.filter((e) => e.key.endsWith(":window"));
+  assert.ok(scoped.every((e) => ["wellness", "events"].includes(e.kind)));
+  assert.equal(saved.entries.length - scoped.length, 14);
   assert.doesNotMatch(JSON.stringify(saved), /discard-me|synthetic-personal/);
   if (oauth) {
     assert.doesNotMatch(JSON.stringify(saved), /synthetic|Bearer|access_token/);
