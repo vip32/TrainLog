@@ -57,3 +57,23 @@ export function calendarWeek(offset = 0, now = new Date()) {
   return period("weekly", 1, offset, now);
 }
 export type CalendarWeek = ReturnType<typeof calendarWeek>;
+export function rollingRange(today: string, newest: string, count: number): CalendarWeek {
+  const end = Date.parse(newest);
+  const days = Array.from({ length: count }, (_, i) => iso(end - (count - 1 - i) * DAY));
+  const oldest = days[0] ?? newest;
+  const format = new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  return { oldest, newest, today, days, label: format.formatRange(Date.parse(oldest), end) };
+}
+export function periodCaption(mode: PeriodMode, start: string, first: number) {
+  if (mode !== "weekly")
+    return `${mode === "monthly" ? "Month" : "Fortnight"} · ${start.slice(0, 4)}`;
+  const year = new Date(Date.parse(start) + 3 * DAY).getUTCFullYear();
+  const jan4 = Date.UTC(year, 0, 4);
+  const opening = jan4 - ((new Date(jan4).getUTCDay() + 7 - first) % 7) * DAY;
+  return `Week ${String(1 + (Date.parse(start) - opening) / (7 * DAY)).padStart(2, "0")} · ${year}`;
+}

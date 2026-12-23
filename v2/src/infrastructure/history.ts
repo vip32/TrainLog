@@ -314,6 +314,43 @@ export function createHistory(
         listeners.delete(fn);
       };
     },
+    async wellness(oldest, newest, requestSignal, force) {
+      const athlete = owner();
+      const signal = AbortSignal.any([requestSignal, stop]);
+      const unavailable = { readings: [], checkedAt: 0, unavailable: true };
+      if (excluded.includes("wellness")) return unavailable;
+      const saved = (
+        await Promise.all([cache.resource("wellness"), cache.resource("wellness", undefined, true)])
+      )
+        .filter((row) => row && row.range.oldest <= oldest && row.range.newest >= newest)
+        .sort((a, b) => (b?.checkedAt ?? 0) - (a?.checkedAt ?? 0))[0];
+      const map = (row: NonNullable<typeof saved>) => ({
+        readings: row.value
+          .filter((r) => r.id >= oldest && r.id <= newest)
+          .map((r) => ({ date: r.id, fitness: r.ctl, fatigue: r.atl })),
+        checkedAt: row.checkedAt,
+      });
+      signal.throwIfAborted();
+      if (saved && !force && Date.now() - saved.checkedAt < 60000) return map(saved);
+      try {
+        if (!athlete) throw new ReadFailure("offline");
+        return await execute(signal, async () => {
+          const item = await readResource(auth, athlete, "wellness", { oldest, newest }, signal);
+          // A short dashboard refresh must never replace a full history snapshot.
+          await cache.save(signal, undefined, { ...item, key: "wellness:window" });
+          return map({ ...item, value: item.value as NonNullable<typeof saved>["value"] });
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof AccessDenied) throw error;
+        if (error instanceof Unavailable) {
+          if (error.reason === "forbidden") await cache.restrict(["wellness"], signal);
+          return unavailable;
+        }
+        if (saved) return { ...map(saved), stale: true };
+        throw error;
+      }
+    },
     async detail(id, date, requestSignal) {
       const athlete = owner();
       if (!athlete && !cache.persistent) throw new ReadFailure("offline");
@@ -338,14 +375,38 @@ export function createHistory(
         if (!result) throw new ReadFailure("malformed");
         const data = result.value;
         const streams = await get("streams", athlete).catch((e) => {
-          if (!(e instanceof Unavailable)) throw e;
+          signal.throwIfAborted();
+          if (!(e instanceof Unavailable || e instanceof ReadFailure)) throw e;
           return undefined;
         });
         return {
           checkedAt: result.checkedAt,
+          elevation: data.total_elevation_gain,
+          normalized: data.icu_ignore_power ? null : data.icu_weighted_avg_watts,
+          ftp: data.icu_ftp,
+          cadence: data.average_cadence,
+          powerIgnored: !!data.icu_ignore_power,
+          heartIgnored: !!data.icu_ignore_hr,
+          zones: data.icu_ignore_power ? null : data.icu_zone_times,
+          hrZones: data.icu_ignore_hr ? null : data.icu_hr_zone_times,
+          samples: {
+            time: streams?.value.find((s) => s.type === "time")?.data,
+            power: data.icu_ignore_power
+              ? undefined
+              : streams?.value.find((s) => s.type === "watts")?.data,
+            heart: data.icu_ignore_hr
+              ? undefined
+              : streams?.value.find((s) => s.type === "heartrate")?.data,
+          },
+          segments: (data.icu_intervals ?? []).map((s) => ({
+            label: s.type ?? "Interval",
+            seconds: s.moving_time,
+            watts: data.icu_ignore_power ? null : s.average_watts,
+            pulse: data.icu_ignore_hr ? null : s.average_heartrate,
+          })),
           distance: data.distance,
-          watts: data.icu_average_watts,
-          heartRate: data.average_heartrate,
+          watts: data.icu_ignore_power ? null : data.icu_average_watts,
+          heartRate: data.icu_ignore_hr ? null : data.average_heartrate,
           intervals: data.icu_intervals?.length,
           sensors:
             streams?.value

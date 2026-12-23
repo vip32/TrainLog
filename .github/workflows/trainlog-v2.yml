@@ -2,9 +2,9 @@ name: TrainLog V2
 on:
   workflow_dispatch:
   push:
-    paths: ['v2/**', '.github/workflows/trainlog-v2.yml']
+    paths: ['v2/**', 'peaks.svg', '.github/workflows/trainlog-v2.yml']
   pull_request:
-    paths: ['v2/**', '.github/workflows/trainlog-v2.yml']
+    paths: ['v2/**', 'peaks.svg', '.github/workflows/trainlog-v2.yml']
 permissions:
   contents: read
 jobs:

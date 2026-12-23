@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection, Problem, Snapshot } from "../application/connection";
 import { appearances, themes, type View } from "../application/week";
-import { calendarWeek, offsetFor, period } from "../domain/calendarWeek";
+import {
+  calendarWeek,
+  offsetFor,
+  period,
+  periodCaption,
+  rollingRange,
+} from "../domain/calendarWeek";
 import { trainingReport } from "../domain/training";
+import { Icon } from "../ui/elements";
+import { ZoneStrip } from "./ActivityAnalysis";
+import { Fitness } from "./Fitness";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
-import { TrainingWeek } from "./TrainingWeek";
+import { Header, TrainingWeek } from "./TrainingWeek";
 
 function problemText(error: Problem) {
   switch (error.kind) {
@@ -27,11 +36,13 @@ export function ConnectedWeek({
   session,
   onExit,
   page,
+  navigation,
   view,
   update,
 }: {
   session: Connection;
-  page: "Overview" | "Activities" | "Settings";
+  page: "Overview" | "Activities" | "Settings" | "Fitness";
+  navigation: ReactNode;
   view: View;
   update: (patch: View) => void;
   onExit: (expired: boolean, clearFailed: boolean) => void;
@@ -40,7 +51,13 @@ export function ConnectedWeek({
   const unit = mode === "monthly" ? "month" : mode === "biweekly" ? "fortnight" : "week";
   const [clock, setClock] = useState(() => new Date());
   const offset = date ? offsetFor(mode, first, date, clock) : 0;
-  const week = useMemo(() => period(mode, first, offset, clock), [mode, first, offset, clock]);
+  const fitness = page === "Fitness",
+    span = view.span ?? 42,
+    through = view.through;
+  const week = useMemo(() => {
+    const p = period(mode, first, offset, clock);
+    return fitness ? rollingRange(p.today, through ?? p.today, span) : p;
+  }, [mode, first, offset, clock, fitness, span, through]);
   const [refreshId, refreshNow] = useState(0);
   const lastRefresh = useRef(0);
   const select = (value: number) =>
@@ -57,7 +74,9 @@ export function ConnectedWeek({
   const [detail, setDetail] = useState("");
   const rangeKey = `${week.oldest}/${week.newest}`;
   const active = data?.start === rangeKey ? data : null;
-  const report = active ? trainingReport(active.activities, sport, week.days.length) : null;
+  const report = active
+    ? trainingReport(active.activities, fitness ? "All" : sport, week.days.length)
+    : null;
   const { theme = "Alpine", appearance = "System" } = view;
   useEffect(() => {
     const root = document.documentElement;
@@ -142,7 +161,7 @@ export function ConnectedWeek({
         if (signal.aborted) return;
         show(result);
         next = 0;
-        if (!offset && !result.skipped)
+        if (!fitness && !offset && !result.skipped)
           warming = window.setTimeout(() => {
             session.warm(week, signal).catch((error) => {
               if (signal.aborted) return;
@@ -198,7 +217,7 @@ export function ConnectedWeek({
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("online", online);
     };
-  }, [week, rangeKey, offset, session, exit, leaving, minutes, refreshId]);
+  }, [week, rangeKey, fitness, offset, session, exit, leaving, minutes, refreshId]);
 
   if (leaving)
     return (
@@ -207,217 +226,370 @@ export function ConnectedWeek({
       </main>
     );
   const stamp = active ? new Date(active.checkedAt).toLocaleString() : null;
+  const heading =
+    page === "Overview"
+      ? mode === "monthly"
+        ? new Date(week.oldest).toLocaleDateString("en-GB", { month: "long", timeZone: "UTC" })
+        : week.oldest.slice(0, 4) !== week.newest.slice(0, 4)
+          ? week.label
+          : week.label.replace(/ (\d{4})$/, "")
+      : page;
+  const dark =
+    appearance === "Dark" ||
+    (appearance === "System" && matchMedia("(prefers-color-scheme: dark)").matches);
   return (
-    <main className="wrap">
-      <div className="week-heading">
-        <div>
-          <p className="kicker">{week.label}</p>
-          <h1>{page === "Overview" ? `Training ${unit}` : page}</h1>
+    <>
+      <Header label="">
+        {navigation}
+        <div className="account">
+          {fitness ? (
+            <span className="scope">All sports</span>
+          ) : (
+            <select
+              aria-label="Sport"
+              value={sport}
+              onChange={(e) =>
+                update({
+                  sport: e.target.value === "All" ? undefined : (e.target.value as View["sport"]),
+                })
+              }
+            >
+              <option value="All">All sports</option>
+              <option>Cycling</option>
+              <option>Running</option>
+            </select>
+          )}
+          <button
+            className="plain"
+            type="button"
+            aria-label={dark ? "Light mode" : "Dark mode"}
+            onClick={() => update({ appearance: dark ? "Light" : "Dark" })}
+          >
+            <Icon name={dark ? "sun" : "moon"} />
+          </button>
+          <button
+            type="button"
+            aria-label="Refresh"
+            className="plain refresh"
+            title={stamp ? `Last successful refresh · ${stamp}` : "Refresh"}
+            onClick={() => refreshNow((id) => id + 1)}
+            disabled={busy || (problem?.kind === "rate" && problem.retryAt > Date.now())}
+          >
+            <Icon name="refresh" />
+          </button>
         </div>
-        <button type="button" className="subtle" onClick={() => void exit(false)}>
-          Disconnect
-        </button>
-      </div>
-      {page === "Settings" && (
-        <section className="preferences">
-          <h2>Display and calendar</h2>
-          <p>
-            This link keeps your display and calendar choices. They don’t sync to other devices yet.
+      </Header>
+      <main className="wrap dashboard">
+        <section className={`hero${!fitness && sport === "Running" ? " runner" : ""}`}>
+          <p className="kicker">
+            {fitness
+              ? "All sports · Daily wellness"
+              : page === "Overview"
+                ? periodCaption(mode, week.oldest, first)
+                : page === "Settings"
+                  ? "TrainLog"
+                  : week.label}
           </p>
-          <div className="settings-grid">
-            <label>
-              Theme
-              <select
-                value={theme}
-                onChange={(e) => update({ theme: e.target.value as View["theme"] })}
+          <h1 aria-label={page === "Overview" ? `Training ${unit}` : page}>{heading}</h1>
+          {fitness ? (
+            <div className="hero-controls">
+              <label className="through">
+                Through{" "}
+                <input
+                  type="date"
+                  min="1901-01-01"
+                  max={week.today}
+                  value={week.newest}
+                  onChange={(e) => {
+                    if (e.target.value && e.target.validity.valid)
+                      update({ through: e.target.value });
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={week.newest === week.today}
+                onClick={() => update({ through: undefined })}
               >
-                {themes.map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Appearance
-              <select
-                value={appearance}
-                onChange={(e) => update({ appearance: e.target.value as View["appearance"] })}
+                Today
+              </button>
+            </div>
+          ) : (
+            <div className="hero-controls">
+              <div className="arrows">
+                <button
+                  type="button"
+                  aria-label={`Previous ${unit}`}
+                  disabled={week.oldest <= "1900-01-01"}
+                  onClick={() => select(offset - 1)}
+                >
+                  <Icon name="prev" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Next ${unit}`}
+                  disabled={!offset}
+                  onClick={() => select(offset + 1)}
+                >
+                  <Icon name="next" />
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-label={`This ${unit}`}
+                title={`This ${unit}`}
+                onClick={() => select(0)}
+                disabled={offset === 0}
               >
-                {appearances.map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
+                <Icon name="calendar" />
+              </button>
+              <select
+                aria-label="Reporting period"
+                value={mode}
+                onChange={(e) => update({ period: e.target.value as View["period"] })}
+              >
+                <option value="weekly">Weekly</option>
+                <option value="biweekly">Biweekly</option>
+                <option value="monthly">Monthly</option>
               </select>
-            </label>
-            <label>
-              First day of week
-              <select value={first} onChange={(e) => update({ first: Number(e.target.value) })}>
-                {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(
-                  (day, i) => (
+              <label className="through">
+                Jump to
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  max={week.today}
+                  value={date ?? week.today}
+                  onChange={(e) => {
+                    if (e.target.value && e.target.validity.valid)
+                      update({ date: e.target.value === week.today ? undefined : e.target.value });
+                  }}
+                />
+              </label>
+            </div>
+          )}
+        </section>
+        {fitness && (
+          <div className="between fitness-range">
+            <b>{week.label}</b>
+            <fieldset className="switch" aria-label="Fitness range">
+              {[7, 30, 42, 90, 180, 365].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={span === n}
+                  onClick={() => update({ span: n })}
+                >
+                  {n} days
+                </button>
+              ))}
+            </fieldset>
+          </div>
+        )}
+        {page === "Settings" && (
+          <section className="preferences">
+            <h2>Display and calendar</h2>
+            <p>
+              This link keeps your display and calendar choices. They don’t sync to other devices
+              yet.
+            </p>
+            <div className="settings-grid">
+              <label>
+                Distance units
+                <select
+                  value={view.units ?? "km"}
+                  onChange={(e) => update({ units: e.target.value as View["units"] })}
+                >
+                  <option value="km">Kilometres</option>
+                  <option value="mi">Miles</option>
+                </select>
+              </label>
+              <label>
+                Theme
+                <select
+                  value={theme}
+                  onChange={(e) => update({ theme: e.target.value as View["theme"] })}
+                >
+                  {themes.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Appearance
+                <select
+                  value={appearance}
+                  onChange={(e) => update({ appearance: e.target.value as View["appearance"] })}
+                >
+                  {appearances.map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                First day of week
+                <select value={first} onChange={(e) => update({ first: Number(e.target.value) })}>
+                  {[
+                    "Sunday",
+                    "Monday",
+                    "Tuesday",
+                    "Wednesday",
+                    "Thursday",
+                    "Friday",
+                    "Saturday",
+                  ].map((day, i) => (
                     <option value={i} key={day}>
                       {day}
                     </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </section>
+        )}
+        {active?.warning && <p role="status">{active.warning}</p>}
+        {busy && !active && <p role="status">Loading activities…</p>}
+        {changed && <p role="status">New activity data loaded.</p>}
+        {background && <p role="status">{background}</p>}
+        {problem && (
+          <p role="alert">
+            {problemText(problem)} {active && "Showing the last successful result."}{" "}
+            {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
+          </p>
+        )}
+        {active && report && page !== "Settings" && (
+          <>
+            {active.skipped > 0 && (
+              <p role="status">
+                Incomplete data · {active.skipped} unavailable. Totals include usable activities
+                only.
+              </p>
+            )}
+            {report.longDurations > 0 && (
+              <p role="status">
+                {report.longDurations}{" "}
+                {report.longDurations === 1 ? "activity exceeds" : "activities exceed"} 24 hours.
+                Check the original durations. Totals include them as recorded.
+              </p>
+            )}
+            {fitness ? (
+              <Fitness
+                key={rangeKey}
+                dates={week.days}
+                session={session}
+                exit={exit}
+                checked={active.checkedAt}
+                refresh={refreshId}
+                activities={active.activities}
+                partial={!!active.skipped || !!active.warning}
+                open={setDetail}
+              />
+            ) : (
+              <TrainingWeek
+                mi={view.units === "mi"}
+                key={rangeKey}
+                report={report}
+                dates={week.days}
+                open={setDetail}
+                listOnly={page === "Activities"}
+              />
+            )}
+            {page === "Overview" && (
+              <section className="coverage">
+                <h2>Training coverage</h2>
+                <p>
+                  All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
+                  {report.overallMeasured} of {active.activities.length} activities with load
+                </p>
+                {(
+                  [
+                    ["Cycling power", report.power],
+                    ["Heart rate", report.heartRate],
+                  ] as const
+                ).map(([label, series]) =>
+                  series.coverage === null ? null : (
+                    <div key={label} className="coverage-row">
+                      <span>{label}</span>
+                      <meter min={0} max={100} value={series.coverage} aria-label={label} />
+                      <b>{series.coverage.toFixed(1)}%</b>
+                      <small>
+                        {series.easyPercent === null
+                          ? "No zone data"
+                          : `${series.easyPercent.toFixed(1)}% of measured time in Z1–Z2`}
+                      </small>
+                      <ZoneStrip report={series} />
+                    </div>
                   ),
                 )}
+                <small>
+                  Coverage compares recorded zone time with moving time. Power excludes overlapping
+                  sweet spot time.
+                </small>
+              </section>
+            )}
+            {focused && (
+              <ActivityDetail
+                key={JSON.stringify(focused)}
+                session={session}
+                history={session.history}
+                exit={exit}
+                id={focused.id}
+                date={week.days[focused.day] ?? week.oldest}
+                name={focused.name}
+                activity={focused}
+                mi={view.units === "mi"}
+                close={() => setDetail("")}
+              />
+            )}
+          </>
+        )}
+        <footer className="sync-foot">
+          <div className="sync-state">
+            <div>
+              <button
+                type="button"
+                className="cache-toggle"
+                aria-expanded={expanded}
+                disabled={!active}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {active?.persistent ? "Device cache" : "This tab"} {expanded ? "⌃" : "⌄"}
+              </button>
+              {stamp && ` · Checked ${stamp}`}
+            </div>
+            <label>
+              Auto-refresh{" "}
+              <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
+                {[1, 5, 10].map((n) => (
+                  <option key={n} value={n}>
+                    {n} min
+                  </option>
+                ))}
               </select>
             </label>
           </div>
-        </section>
-      )}
-      <div className="controls">
-        <button
-          type="button"
-          aria-label={`Previous ${unit}`}
-          disabled={week.oldest <= "1900-01-01"}
-          onClick={() => select(offset - 1)}
-        >
-          ←
-        </button>
-        <button type="button" onClick={() => select(0)} disabled={offset === 0}>
-          This {unit}
-        </button>
-        <button
-          type="button"
-          aria-label={`Next ${unit}`}
-          onClick={() => select(offset + 1)}
-          disabled={offset === 0}
-        >
-          →
-        </button>
-        <select
-          aria-label="Reporting period"
-          value={mode}
-          onChange={(e) => update({ period: e.target.value as View["period"] })}
-        >
-          <option value="weekly">Weekly</option>
-          <option value="biweekly">Biweekly</option>
-          <option value="monthly">Monthly</option>
-        </select>
-        <button
-          type="button"
-          title={stamp ? `Last successful refresh · ${stamp}` : undefined}
-          onClick={() => refreshNow((id) => id + 1)}
-          disabled={busy || (problem?.kind === "rate" && problem.retryAt > Date.now())}
-        >
-          Refresh
-        </button>
-      </div>
-      <div className="sync-state">
-        <div>
-          <button
-            type="button"
-            className="cache-toggle"
-            aria-expanded={expanded}
-            disabled={!active}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {active?.persistent ? "Device cache" : "This tab"} {expanded ? "⌃" : "⌄"}
-          </button>
-          {stamp && ` · Checked ${stamp}`}
-        </div>
-        <label>
-          Auto-refresh{" "}
-          <select value={minutes} onChange={(event) => setMinutes(Number(event.target.value))}>
-            {[1, 5, 10].map((n) => (
-              <option key={n} value={n}>
-                {n} min
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {expanded && active && (
-        <p className="cache-info">
-          {usage || "Checking storage…"}
-          <small>
-            Estimated size of training data and coverage dates. Disconnect to clear this cache.
-          </small>
-        </p>
-      )}
-      {data && (
-        <HistoryPanel
-          session={session}
-          history={session.history}
-          exit={exit}
-          unit={unit}
-          select={(date) => update({ date })}
-        />
-      )}
-      {active?.warning && <p role="status">{active.warning}</p>}
-      {busy && !active && <p role="status">Loading activities…</p>}
-      {changed && <p role="status">New activity data loaded.</p>}
-      {background && <p role="status">{background}</p>}
-      {problem && (
-        <p role="alert">
-          {problemText(problem)} {active && "Showing the last successful result."}{" "}
-          {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
-        </p>
-      )}
-      {active && report && page !== "Settings" && (
-        <>
-          {active.skipped > 0 && (
-            <p role="status">
-              Incomplete data · {active.skipped} unavailable. Totals include usable activities only.
-            </p>
-          )}
-          {report.longDurations > 0 && (
-            <p role="status">
-              {report.longDurations}{" "}
-              {report.longDurations === 1 ? "activity exceeds" : "activities exceed"} 24 hours.
-              Check the original durations. Totals include them as recorded.
-            </p>
-          )}
-          <TrainingWeek
-            key={rangeKey}
-            report={report}
-            dates={week.days}
-            open={setDetail}
-            listOnly={page === "Activities"}
-          />
-          {page === "Overview" && (
-            <section className="coverage">
-              <h2>Training coverage</h2>
-              <p>
-                All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
-                {report.overallMeasured} of {active.activities.length} activities with load
-              </p>
-              {(
-                [
-                  ["Cycling power", report.power],
-                  ["Heart rate", report.heartRate],
-                ] as const
-              ).map(([label, series]) =>
-                series.coverage === null ? null : (
-                  <div key={label}>
-                    <span>{label}</span>
-                    <meter min={0} max={100} value={series.coverage} aria-label={label} />
-                    <b>{series.coverage.toFixed(1)}%</b>
-                    <small>
-                      {series.easyPercent === null
-                        ? "No zone data"
-                        : `${series.easyPercent.toFixed(1)}% of measured time in Z1–Z2`}
-                    </small>
-                  </div>
-                ),
-              )}
+          {expanded && active && (
+            <p className="cache-info">
+              {usage || "Checking storage…"}
               <small>
-                Coverage compares recorded zone time with moving time. Power excludes overlapping
-                sweet spot time.
+                Estimated size of training data and coverage dates. Disconnect to clear this cache.
               </small>
-            </section>
+            </p>
           )}
-          {focused && (
-            <ActivityDetail
-              key={focused.id + active.checkedAt}
+          {data && (
+            <HistoryPanel
               session={session}
               history={session.history}
               exit={exit}
-              id={focused.id}
-              date={week.days[focused.day] ?? week.oldest}
-              name={focused.name}
-              close={() => setDetail("")}
+              unit={fitness ? "day" : unit}
+              select={(date) => update(fitness ? { through: date } : { date })}
             />
           )}
-        </>
-      )}
-    </main>
+
+          <button type="button" className="subtle" onClick={() => void exit(false)}>
+            Disconnect
+          </button>
+        </footer>
+      </main>
+    </>
   );
 }

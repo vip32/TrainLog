@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Connection, Detail, History, Policy, Progress } from "../application/connection";
 import { calendarWeek } from "../domain/calendarWeek";
+import type { Activity } from "../domain/week";
+import { dayText, Modal } from "../ui/elements";
+import { ActivityAnalysis } from "./ActivityAnalysis";
 
 const descriptions = {
   Minimal:
@@ -252,8 +255,17 @@ export function ActivityDetail({
   id,
   date,
   name,
+  activity,
+  mi,
   close,
-}: Props & { id: string; date: string; name: string; close: () => void }) {
+}: Props & {
+  id: string;
+  date: string;
+  name: string;
+  activity: Activity;
+  mi: boolean;
+  close: () => void;
+}) {
   const [result, setResult] = useState<Detail>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -271,32 +283,12 @@ export function ActivityDetail({
     return () => controller.abort();
   }, [id, date, history, session, exit]);
   return (
-    <section className="detail">
-      <div className="week-heading">
-        <h2>{name}</h2>
-        <button type="button" onClick={close}>
-          Close details
-        </button>
-      </div>
-      {result ? (
-        <>
-          <p>
-            {date} ·{" "}
-            {result.distance != null
-              ? `${(result.distance / 1000).toFixed(1)} km`
-              : "Distance unavailable"}{" "}
-            · {result.watts ?? "—"} W · {result.heartRate ?? "—"} bpm
-          </p>
-          <small>
-            {result.intervals ?? "—"} intervals ·{" "}
-            {result.sensors.map((s) => (s === "watts" ? "Power" : "Heart rate")).join(" + ") ||
-              "No sensor streams available"}{" "}
-            · Checked {new Date(result.checkedAt).toLocaleString()}
-          </small>
-        </>
-      ) : (
-        <p>{error ? "Activity details unavailable." : "Loading activity details…"}</p>
-      )}
-    </section>
+    <Modal wide title={name} close={close}>
+      <p>
+        {dayText(date)} {date.slice(0, 4)} · {activity.sport} · {activity.discipline}
+      </p>
+      <ActivityAnalysis activity={activity} detail={result} mi={mi} />
+      {!result && <p>{error ? "Activity details unavailable." : "Loading activity details…"}</p>}
+    </Modal>
   );
 }

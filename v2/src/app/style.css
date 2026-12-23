@@ -505,7 +505,7 @@ main.wrap .preferences p {
 .coverage strong {
   color: var(--accent);
 }
-.coverage div {
+.coverage-row {
   display: grid;
   align-items: center;
   gap: 12px;
@@ -570,7 +570,7 @@ main.wrap .preferences p {
   main.wrap {
     padding-bottom: 100px;
   }
-  .coverage div {
+  .coverage-row {
     grid-template-columns: 105px 1fr auto;
     font-size: 14px;
     gap: 6px;
@@ -578,7 +578,7 @@ main.wrap .preferences p {
   .coverage > small {
     margin-top: 12px;
   }
-  .coverage div small {
+  .coverage-row small {
     grid-column: 1 / -1;
   }
   .controls button:not(.cache-toggle, .primary),

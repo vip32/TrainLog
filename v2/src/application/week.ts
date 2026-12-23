@@ -4,6 +4,9 @@ import { type Activity, summarize } from "../domain/week";
 export const themes = ["Alpine", "Ocean", "Iris", "Ember"] as const;
 export const appearances = ["System", "Light", "Dark"] as const;
 export type View = {
+  span?: number;
+  through?: string;
+  units?: "mi" | "km";
   sport?: SportFilter;
   period?: PeriodMode;
   first?: number;

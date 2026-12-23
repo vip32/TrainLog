@@ -34,7 +34,13 @@ Select **Cache training data on this device** alone to sign in again each time w
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
-Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, then switch between all sports, Cycling and Running. Activities opens the same period as a list. Settings includes week start, theme and appearance. The address retains these choices on reload. Shared preference writes remain disabled.
+Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, jump to a date, then switch between all sports, Cycling and Running. Activities opens the same period as a searchable, sortable list. Settings includes week start, distance units, theme and appearance. The address retains these choices on reload. Shared preference writes remain disabled.
+
+Fitness uses daily wellness readings across all sports. Select a range from 7 to 365 days and an end date. Inspect a day with the chart, keyboard or day controls to see its activities and change in fatigue. Form uses unrounded fitness minus fatigue. Missing readings leave gaps. Refreshing this view uses a separate window in the device cache so it cannot overwrite a full historical wellness sync.
+
+Open an activity from the list or Fitness to inspect intervals, zones, power and heart rate where recorded. The list uses optional interval previews from activity summaries. Only the detail view requests individual sensor data during dashboard browsing. For cycling, the drift comparison needs a steady middle hour with at least 270 seconds of paired readings in each five-minute block.
+
+The V2 build embeds the original [cycling and running artwork](../peaks.svg) from the repository root. Keep that file alongside the V2 source when building. The packaged app needs no separate artwork download.
 
 Training coverage shows load across all sports alongside the filtered totals. Coverage compares recorded zone time to moving time. The Z1–Z2 share uses measured time only. Cycling power excludes overlapping sweet spot time. Use the slider under longer charts to inspect a day by touch or keyboard.
 

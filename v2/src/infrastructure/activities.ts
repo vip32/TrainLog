@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CalendarWeek } from "../domain/calendarWeek";
 import { classifySport } from "../domain/training";
 import type { Activity } from "../domain/week";
+import { skyline } from "./skyline";
 
 export const readScopes = ["ACTIVITY", "WELLNESS", "CALENDAR", "SETTINGS"] as const;
 export type ReadScope = (typeof readScopes)[number];
@@ -119,6 +120,7 @@ const number = z.number().nullish(),
   flag = z.boolean().nullish(),
   list = z.array(z.number().nullable()).nullish();
 export const metrics = z.object({
+  skyline_chart_bytes: z.string().max(524288).nullish().catch(undefined),
   distance: number,
   elapsed_time: number,
   total_elevation_gain: number,
@@ -224,7 +226,7 @@ export function normalizeRange(input: unknown, range: Range) {
 }
 export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
   return rows
-    .map(({ date, id, name, sport, minutes, load, type, metrics }) => ({
+    .map(({ date, id, name, sport, minutes, load, type, metrics, start }) => ({
       id,
       name,
       sport,
@@ -233,6 +235,17 @@ export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
       day: week.days.indexOf(date),
       discipline: type ? classifySport(type).discipline : undefined,
       distanceMetres: metrics?.distance,
+      start,
+      elevation: metrics?.total_elevation_gain,
+      profile: skyline(metrics?.skyline_chart_bytes, {
+        power: metrics?.icu_ignore_power,
+        heart: metrics?.icu_ignore_hr,
+        pace: metrics?.ignore_pace || metrics?.ignore_velocity,
+      }),
+      watts: metrics?.icu_ignore_power ? null : metrics?.icu_average_watts,
+      heartRate: metrics?.icu_ignore_hr ? null : metrics?.average_heartrate,
+      ignorePower: !!metrics?.icu_ignore_power,
+      ignoreHeart: !!metrics?.icu_ignore_hr,
       zones: metrics?.icu_ignore_power ? null : metrics?.icu_zone_times,
       hrZones: metrics?.icu_ignore_hr ? null : metrics?.icu_hr_zone_times,
     }))

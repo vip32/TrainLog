@@ -1,4 +1,6 @@
 import type { CalendarWeek } from "../domain/calendarWeek";
+import type { Reading } from "../domain/fitness";
+import type { Samples } from "../domain/sensors";
 import type { Activity } from "../domain/week";
 
 export type Snapshot = {
@@ -32,6 +34,21 @@ export type Progress = {
   retryAt: number;
 };
 export type Detail = {
+  samples: Samples;
+  powerIgnored: boolean;
+  heartIgnored: boolean;
+  segments: {
+    label: string;
+    seconds?: number | null;
+    watts?: number | null;
+    pulse?: number | null;
+  }[];
+  elevation?: number | null;
+  normalized?: number | null;
+  ftp?: number | null;
+  cadence?: number | null;
+  zones?: Activity["zones"];
+  hrZones?: Activity["hrZones"];
   distance?: number | null;
   watts?: number | null;
   heartRate?: number | null;
@@ -39,7 +56,14 @@ export type Detail = {
   sensors: string[];
   checkedAt: number;
 };
+export type Wellness = {
+  readings: Reading[];
+  checkedAt: number;
+  stale?: boolean;
+  unavailable?: boolean;
+};
 export interface History {
+  wellness(start: string, end: string, signal: AbortSignal, force: boolean): Promise<Wellness>;
   readonly excluded: string[];
   status(): Promise<Progress | undefined>;
   run(policy?: Policy): Promise<void>;

@@ -1,35 +1,259 @@
 import { type ReactNode, useState } from "react";
 import type { WeekReport } from "../application/week";
+import type { Activity } from "../domain/week";
+import {
+  dayText,
+  display,
+  distance,
+  elevation,
+  Icon,
+  Info,
+  Stat,
+  duration as time,
+} from "../ui/elements";
+import { ProfileChart } from "./ProfileChart";
 
 const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const time = (value: number) => {
-  const minutes = Math.round(value);
-  if (value > 0 && minutes === 0) return "<1m";
-  return minutes < 60
-    ? `${minutes}m`
-    : `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
-};
 export function Header({ label, children }: { label: string; children?: ReactNode }) {
   return (
     <header>
       <div className="wrap">
         <strong>
-          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 32 32">
-            <rect width="32" height="32" rx="9" fill="currentColor" />
+          <svg width="40" height="32" viewBox="0 0 42 32" fill="none" aria-hidden="true">
             <path
-              d="M5 17h6l4-9 4 16 3-9h5"
-              fill="none"
-              stroke="#09211e"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
+              d="M1 27 15 4h7L8 27zm12 0L27 4h3l12 23H24l3.5-6h5L28 13l-8 14z"
+              fill="currentColor"
             />
           </svg>
           TrainLog
         </strong>
         {children}
-        <span>{label}</span>
+        {label && <span>{label}</span>}
       </div>
     </header>
+  );
+}
+function Types({ rows, mi }: { rows: readonly Activity[]; mi: boolean }) {
+  const totals = new Map<string, number>();
+  const recorded = new Set<string>();
+  const byDistance = rows.some((a) => (a.distanceMetres ?? 0) > 0);
+  for (const a of rows) {
+    const type = a.sport === "Running" ? a.sport : (a.discipline ?? a.sport);
+    if (!byDistance || (a.distanceMetres != null && a.distanceMetres >= 0)) recorded.add(type);
+    totals.set(
+      type,
+      (totals.get(type) ?? 0) + (byDistance ? Math.max(0, a.distanceMetres ?? 0) : a.minutes),
+    );
+  }
+  const total = [...totals.values()].reduce((a, b) => a + b, 0);
+  const colors = ["#0b8669", "#ff9558", "#608dd2", "var(--purple)", "var(--gold)", "var(--red)"];
+  let offset = 0;
+  const parts = [...totals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([label, n], i) => {
+      const start = offset;
+      offset += total ? (n / total) * 100 : 0;
+      const color = colors[i % colors.length];
+      return { label, n, color, slice: `${color} ${start}% ${offset}%` };
+    });
+  return (
+    <section>
+      <div className="between">
+        <h2>
+          Types{" "}
+          <Info title="Activity types">
+            Activities are grouped by discipline. Shares use recorded distance when available,
+            otherwise moving time. The centre counts all activities.
+          </Info>
+        </h2>
+        <small>By {byDistance ? "distance" : "time"}</small>
+      </div>
+      <div className="types">
+        <div
+          className="donut"
+          style={{
+            background: total
+              ? `conic-gradient(${parts.map((p) => p.slice).join(",")})`
+              : "var(--border)",
+          }}
+        >
+          <b>
+            {rows.length}
+            <small>{rows.length === 1 ? "activity" : "activities"}</small>
+          </b>
+        </div>
+        <div>
+          {parts.map((p) => (
+            <div key={p.label} className="mix">
+              <i style={{ background: p.color }} />
+              {p.label}
+              <b>{byDistance ? distance(recorded.has(p.label) ? p.n : null, mi) : time(p.n)}</b>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+type SortKey =
+  | "start"
+  | "name"
+  | "profile"
+  | "distanceMetres"
+  | "minutes"
+  | "elevation"
+  | "watts"
+  | "heartRate"
+  | "load";
+const columns: [SortKey, string][] = [
+  ["start", "Date"],
+  ["name", "Activity"],
+  ["profile", "Chart"],
+  ["distanceMetres", "Distance"],
+  ["minutes", "Moving"],
+  ["elevation", "Elevation"],
+  ["watts", "Power"],
+  ["heartRate", "Heart rate"],
+  ["load", "Load"],
+];
+function ActivityTable({
+  rows,
+  dates,
+  mi,
+  open,
+  search,
+}: {
+  rows: readonly Activity[];
+  dates: string[];
+  mi: boolean;
+  open?: (id: string) => void;
+  search: boolean;
+}) {
+  const [query, filter] = useState("");
+  const [{ key, desc }, sort] = useState<{ key: SortKey; desc: boolean }>({
+    key: "start",
+    desc: true,
+  });
+  const visible = rows
+    .filter(
+      (a) =>
+        !search ||
+        [a.name, a.sport, a.discipline]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => {
+      const field = (a: Activity) =>
+        key === "start" ? (a.start ?? dates[a.day]) : key === "profile" ? a.profile?.peak : a[key];
+      const x = field(a),
+        y = field(b);
+      if (x == null || y == null) return Number(x == null) - Number(y == null);
+      return (
+        (desc ? -1 : 1) *
+        (typeof x === "number" && typeof y === "number"
+          ? x - y
+          : String(x).localeCompare(String(y)))
+      );
+    });
+  return (
+    <section className="records">
+      <div className="between">
+        <h2>
+          {search ? "All activities" : "Activities"} <span className="count">{visible.length}</span>
+        </h2>
+        {search && (
+          <input
+            type="search"
+            aria-label="Search activities"
+            placeholder="Search activities"
+            value={query}
+            onChange={(e) => filter(e.target.value)}
+          />
+        )}
+      </div>
+      {!visible.length ? (
+        <p>No activities to show for this {query ? "search" : "period"}.</p>
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                {columns.map(([field, label]) => (
+                  <th
+                    key={field}
+                    aria-sort={key !== field ? "none" : desc ? "descending" : "ascending"}
+                  >
+                    <button
+                      type="button"
+                      className="plain"
+                      onClick={() =>
+                        sort({ key: field, desc: key === field ? !desc : field !== "name" })
+                      }
+                    >
+                      {label}
+                      <Icon
+                        size={14}
+                        name={key === field ? (desc ? "descending" : "ascending") : "sort"}
+                      />
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((a) => (
+                <tr key={a.id}>
+                  <td>
+                    {dayText(dates[a.day] ?? "")}
+                    <small>{a.start?.slice(11, 16)}</small>
+                  </td>
+                  <td>
+                    <div className="identity">
+                      <span className="badge">
+                        <Icon
+                          name={
+                            a.sport === "Running"
+                              ? "run"
+                              : a.discipline === "Virtual"
+                                ? "indoor"
+                                : a.sport === "Cycling"
+                                  ? "bike"
+                                  : "form"
+                          }
+                        />
+                      </span>
+                      <div>
+                        <button
+                          type="button"
+                          className="cache-toggle activity-link"
+                          onClick={() => open?.(a.id)}
+                        >
+                          {a.name}
+                        </button>
+                        <small>
+                          {a.sport}
+                          {a.discipline ? ` · ${a.discipline}` : ""}
+                        </small>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <ProfileChart profile={a.profile} />
+                  </td>
+                  <td>{distance(a.distanceMetres, mi)}</td>
+                  <td>{time(a.minutes)}</td>
+                  <td>{elevation(a.elevation, mi)}</td>
+                  <td>{display(a.watts, "W")}</td>
+                  <td>{display(a.heartRate, "bpm")}</td>
+                  <td>{display(a.load)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 export function TrainingWeek({
@@ -37,12 +261,16 @@ export function TrainingWeek({
   open,
   dates,
   listOnly = false,
+  mi = false,
 }: {
   report: WeekReport;
   dates?: string[];
   listOnly?: boolean;
+  mi?: boolean;
   open?: (id: string) => void;
 }) {
+  const count = w.activities.length;
+  const coverage = (n: number) => (count ? `${n} of ${count} recorded` : "No records");
   const max = Math.max(1, ...w.days);
   const [picked, pick] = useState<number | null>(null);
   const dense = w.days.length > 7;
@@ -66,27 +294,46 @@ export function TrainingWeek({
     ) ?? labels;
   return (
     <>
-      <dl>
-        {[
-          ["Moving time", time(w.minutes)],
-          ["Activities", w.activities.length],
-          ["Training load", w.load ?? "—"],
-        ].map(([label, value]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
+      <dl className="stats">
+        <Stat
+          icon="distance"
+          title="Distance"
+          value={distance(w.distance.value, mi)}
+          note={coverage(w.distance.measured)}
+        >
+          Sum of recorded activity distances. Missing distances are excluded.
+        </Stat>
+        <Stat
+          icon="time"
+          title="Moving time"
+          value={time(w.minutes)}
+          note={`${count} ${count === 1 ? "activity" : "activities"}`}
+        >
+          Total moving time in the selected sport and reporting period. Paused time is excluded.
+        </Stat>
+        <Stat
+          icon="climb"
+          title="Elevation gain"
+          value={elevation(w.elevation.value, mi)}
+          note={coverage(w.elevation.measured)}
+        >
+          Sum of recorded ascent. Activities without elevation do not add to the total.
+        </Stat>
+        <Stat icon="load" title="Training load" value={display(w.load)} note={coverage(w.measured)}>
+          Sum of reported loads for this selection. An activity without a load is left out. A
+          measured zero counts.
+        </Stat>
       </dl>
-      {w.measured < w.activities.length && (
-        <p>
-          Load available for {w.measured} of {w.activities.length} activities.
-        </p>
-      )}
-      <div className={listOnly ? "list-only" : dense ? "panels extended" : "panels"}>
-        {!listOnly && (
+      {!listOnly && (
+        <div className={dense ? "panels extended" : "panels"}>
           <section>
-            <h2>Daily duration</h2>
+            <h2>
+              Daily duration{" "}
+              <Info title="Daily duration">
+                Moving time per calendar day for the selected sport. Longer periods include a day
+                selector.
+              </Info>
+            </h2>
             {dense && (
               <p className="picked-day">
                 {dayLabel(day)} · {time(w.days[day] ?? 0)}
@@ -123,42 +370,18 @@ export function TrainingWeek({
               )}
             </div>
           </section>
-        )}
-        <section>
-          <h2>Activities</h2>
-          {!w.activities.length && <p>No activities to show for this period.</p>}
-          <ul>
-            {w.activities.map((a) => (
-              <li key={a.id}>
-                <span>{dense ? dayLabel(a.day) : ticks[a.day]}</span>
-                <div>
-                  {open ? (
-                    <button
-                      className="cache-toggle activity-link"
-                      type="button"
-                      onClick={() => open(a.id)}
-                    >
-                      {a.name}
-                    </button>
-                  ) : (
-                    a.name
-                  )}
-                  <small>
-                    {a.sport}
-                    {a.discipline && a.discipline !== a.sport ? ` · ${a.discipline}` : ""}
-                  </small>
-                </div>
-                <b>
-                  {time(a.minutes)}
-                  {a.distanceMetres != null && (
-                    <small>{(a.distanceMetres / 1000).toFixed(1)} km</small>
-                  )}
-                </b>
-              </li>
-            ))}
-          </ul>
-        </section>
-      </div>
+          <Types rows={w.activities} mi={mi} />
+        </div>
+      )}
+      {dates ? (
+        <ActivityTable dates={dates} rows={w.activities} open={open} search={listOnly} mi={mi} />
+      ) : (
+        <ul>
+          {w.activities.map((a) => (
+            <li key={a.id}>{a.name}</li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

@@ -1,9 +1,21 @@
 export type Activity = {
+  profile?: {
+    source: "Power" | "Heart rate" | "Pace" | "Intensity";
+    total: number;
+    peak: number;
+    blocks: { end: number; intensity: number; zone: number }[];
+  };
   id: string;
   day: number;
   sport: "Cycling" | "Running" | "Other";
   discipline?: string;
   distanceMetres?: number | null;
+  start?: string;
+  elevation?: number | null;
+  watts?: number | null;
+  heartRate?: number | null;
+  ignorePower?: boolean;
+  ignoreHeart?: boolean;
   zones?: readonly { id: string; secs: number }[] | null;
   hrZones?: readonly (number | null)[] | null;
   name: string;
@@ -32,8 +44,21 @@ export function summarize(activities: readonly Activity[], length = 7) {
   }
   return {
     days,
+    distance: totalOf(activities, "distanceMetres"),
+    elevation: totalOf(activities, "elevation"),
     minutes: days.reduce((a, b) => a + b, 0),
     measured,
     load: measured > 0 ? load : null,
   };
+}
+function totalOf(rows: readonly Activity[], key: "distanceMetres" | "elevation") {
+  let total = 0,
+    measured = 0;
+  for (const a of rows) {
+    const value = a[key];
+    if (value == null || !Number.isFinite(value) || value < 0) continue;
+    measured++;
+    total += value;
+  }
+  return { value: measured > 0 ? total : null, measured };
 }

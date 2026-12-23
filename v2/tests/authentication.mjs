@@ -273,11 +273,14 @@ async function keySignIn(browser, base, folder = "dist") {
   await loaded(page);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(mock.reads.at(-1), ["2026-12-21", "2026-12-27T23:59:59"]);
-  assert.deepEqual(await page.locator("dd").allTextContents(), ["1h 10m", "1", "47"]);
+  assert.deepEqual(await page.locator("dd").allTextContents(), ["—", "1h 10m", "—", "47"]);
   assert.ok(!(await page.content()).includes(fixtureKey));
   await click(page, "Previous week");
   await page.getByText(/No activities/).waitFor();
   assert.deepEqual(mock.reads.at(-1), ["2026-12-14", "2026-12-20T23:59:59"]);
+  await page.getByLabel("Jump to").fill("2026-12-03");
+  await page.getByRole("heading", { name: "Training week" }).waitFor();
+  await page.getByText("Week 49 · 2026").waitFor();
   await click(page, "This week");
   await loaded(page);
   await page.reload();
@@ -332,6 +335,7 @@ async function keySignIn(browser, base, folder = "dist") {
 async function dashboard(browser) {
   const { page, mock } = await setup(browser, enabled, hosted);
   mock.method = "oauth";
+  mock.grant = allReads;
   mock.range = (route, headers, ride) =>
     route.fulfill({
       headers,
@@ -339,6 +343,12 @@ async function dashboard(browser) {
         {
           ...ride,
           distance: 32640,
+          skyline_chart_bytes: Buffer.from([
+            8, 7, 18, 9, 180, 1, 80, 40, 90, 25, 70, 30, 85, 26, 9, 48, 70, 105, 73, 137, 1, 85,
+            110, 52, 34, 8, 1, 2, 4, 2, 6, 3, 5, 1, 40, 1,
+          ]).toString("base64"),
+          icu_average_watts: 145,
+          average_heartrate: 126,
           icu_zone_times: [
             { id: "Z2", secs: 2100 },
             { id: "SS", secs: 120 },
@@ -375,15 +385,15 @@ async function dashboard(browser) {
   await click(page, "Connect with Intervals.icu");
   await loaded(page);
   const totals = () => page.locator("dd").allTextContents();
-  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
   await page.getByText("50.0%", { exact: true }).waitFor();
   await choose("Sport", "Cycling");
   await page.getByText(/All-sport load 77/).waitFor();
   await page.getByText("River trail").waitFor({ state: "hidden" });
-  assert.deepEqual(await totals(), ["1h 10m", "1", "47"]);
+  assert.deepEqual(await totals(), ["32.6 km", "1h 10m", "—", "47"]);
   await choose("Sport", "Running");
   await page.getByText("River trail").waitFor();
-  assert.deepEqual(await totals(), ["30m", "1", "21"]);
+  assert.deepEqual(await totals(), ["5.4 km", "30m", "—", "21"]);
   await link("Activities");
   await page.getByRole("heading", { level: 1, name: "Activities" }).waitFor();
   await page.reload();
@@ -400,9 +410,93 @@ async function dashboard(browser) {
     if (browser.browserType().name() === "chromium")
       await page.screenshot({ path: `test-results/dashboard-${name}.png`, fullPage: true });
   };
+  await page.getByRole("img", { name: /Power · 8 intervals/ }).waitFor();
   await snap("desktop");
   await page.setViewportSize({ width: 390, height: 844 });
   await snap("phone");
+  await click(page, "About Distance");
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(":focus").getAttribute("aria-label"), "About Distance");
+  await link("Activities");
+  await page.getByLabel("Search activities").fill("gravel");
+  await loaded(page);
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await page.getByLabel("Search activities").fill("");
+  await click(page, "Distance");
+  assert.match(await page.locator("tbody tr").first().innerText(), /Morning spin/);
+  await choose("Sport", "Running");
+  await page.getByText("Morning spin").waitFor({ state: "hidden" });
+  await snap("run");
+  await page.context().route("**/athlete/0/wellness?**", (route) => {
+    const oldest = new URL(route.request().url()).searchParams.get("oldest");
+    const readings = Array.from({ length: 43 }, (_, i) => ({
+      id: new Date(Date.UTC(2026, 10, 11 + i)).toISOString().slice(0, 10),
+      ctl: 16 + i / 5,
+      atl: 25 + i / 4 + 5 * Math.sin(i / 2),
+    })).filter((r) => r.id >= oldest && r.id !== "2026-12-10");
+    return route.fulfill({
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "authorization",
+      },
+      json: readings,
+    });
+  });
+  const reply = (route, json) =>
+    route.fulfill({
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "authorization",
+      },
+      json,
+    });
+  await page.context().route("**/activity/test-ride?**", (route) =>
+    reply(route, {
+      id: "test-ride",
+      start_date_local: "2026-12-21T08:30:00",
+      type: "GravelRide",
+      moving_time: 4200,
+      icu_average_watts: 145,
+      icu_intervals: [{ type: "WORK", moving_time: 1200, average_watts: 145 }],
+    }),
+  );
+  await page.context().route("**/activity/test-ride/streams?**", (route) =>
+    reply(
+      route,
+      ["time", "watts", "heartrate"].map((type, n) => ({
+        type,
+        data: Array.from({ length: 4200 }, (_, i) =>
+          n === 0
+            ? i
+            : n === 1
+              ? 150 + Math.round(20 * Math.sin(i / 30))
+              : 120 + (i >= 2100 ? 6 : 0),
+        ),
+      })),
+    ),
+  );
+  await link("Fitness");
+  await page.getByText("41 of 42 days with both readings").waitFor();
+  await page.getByText("Pool session").waitFor();
+  await snap("fitness-mobile");
+  await page.setViewportSize({ width: 1280, height: 920 });
+  const fitness = page.getByRole("slider", { name: "Inspect fitness day" });
+  await fitness.press("ArrowLeft");
+  await fitness.press("ArrowLeft");
+  await page.getByText("Morning spin").waitFor();
+  await snap("fitness");
+  await page.getByText("Morning spin").click();
+  await page.getByText(/5.0 % at 150 W/).waitFor();
+  await snap("analysis");
+  await click(page, "Close details");
+  await click(page, "7 days");
+  await page.getByText("7 of 7 days with both readings").waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await link("Settings");
+  await choose("Sport", "All");
+  await link("Overview");
+  await loaded(page);
   await link("Settings");
   await choose("First day of week", "0");
   await choose("Reporting period", "biweekly");
@@ -410,10 +504,10 @@ async function dashboard(browser) {
   await fits();
   await link("Overview");
   await page.locator(".bars li").nth(13).waitFor();
-  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
   await choose("Reporting period", "monthly");
   await page.locator(".bars li").nth(30).waitFor();
-  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
   const slider = page.getByRole("slider", { name: "Inspect daily duration" });
   assert.match(await slider.getAttribute("aria-valuetext"), /23 Dec · 10m/);
   await snap("monthly");
@@ -757,7 +851,11 @@ async function allHistory(browser, oauth = false) {
     );
     await page.getByLabel("Go to week").fill("2025-03-04");
     await click(page, "Early ride");
-    await page.getByText(/182 W/).waitFor();
+    await page.getByRole("dialog").getByText("182 W", { exact: true }).waitFor();
+    await page
+      .getByRole("dialog")
+      .getByText(/Checked /)
+      .waitFor();
     assert.equal(calls.filter((r) => r[0] === "old").length, 1);
     await page.reload();
     mock.grant = "ACTIVITY:READ";
@@ -831,7 +929,11 @@ async function allHistory(browser, oauth = false) {
   await open();
   await page.getByLabel("Go to week").fill("2025-03-04");
   await click(page, "Early ride");
-  await page.getByText(/182 W/).waitFor();
+  await page.getByRole("dialog").getByText("182 W", { exact: true }).waitFor();
+  await page
+    .getByRole("dialog")
+    .getByText(/Checked /)
+    .waitFor();
   assert.equal(calls.filter((r) => r[0] === "old").length, 1);
   await click(page, "Close details");
   // Interrupt a real Web Lock owner after its first annual transaction.

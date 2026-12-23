@@ -30,6 +30,7 @@ export default defineConfig(({ mode, command }) => {
       ...(!dev && { "process.env.NODE_ENV": JSON.stringify("production") }),
       // Test the other approval state with intercepted requests outside the release directory.
       __OAUTH_ENABLED__: JSON.stringify(authTest ? !approved : approved),
+      __SCENERY__: JSON.stringify(app ? readFileSync("../peaks.svg").toString("base64") : ""),
     },
     build: {
       outDir,

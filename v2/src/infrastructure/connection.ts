@@ -174,6 +174,7 @@ export function connection(auth: ActivityAuth): Connection {
       const before = (day: string, count: number) =>
         new Date(Date.parse(day) - count * 86400000).toISOString().slice(0, 10);
       const range: Range = { oldest: before(week.today, 89), newest: before(week.oldest, 1) };
+      if (range.oldest > range.newest) return;
       await synchronized(state, signal, async () => {
         const saved = await state.cache.read(range);
         if (saved && !saved.partial && Date.now() - saved.checkedAt < 60 * MINUTE) return;

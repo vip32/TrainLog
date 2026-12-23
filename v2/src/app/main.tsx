@@ -7,6 +7,15 @@ import { allowsLocalKey, LocalKey } from "../infrastructure/localKey";
 import { PublicClient } from "../infrastructure/oauth";
 import { Dashboard } from "./routes";
 import "./style.css";
+import "./dashboard.css";
+
+declare const __SCENERY__: string;
+for (const name of ["day", "night", "run-day", "run-night"]) {
+  document.documentElement.style.setProperty(
+    `--${name}`,
+    `url("data:image/svg+xml;base64,${__SCENERY__}#${name}")`,
+  );
+}
 
 declare const __OAUTH_ENABLED__: boolean;
 const redirect = location.origin + location.pathname;

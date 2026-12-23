@@ -60,11 +60,17 @@ export function trainingReport(rows: readonly Activity[], sport: SportFilter, le
     overallLoad: overall.load,
     overallMeasured: overall.measured,
     longDurations: activities.filter((a) => a.minutes > 1440).length,
-    power: zoneReport(activities.filter((a) => a.sport === "Cycling")),
+    power: zoneReport(
+      activities
+        .filter((a) => a.sport === "Cycling")
+        .map((a) => (a.ignorePower ? { ...a, zones: null } : a)),
+    ),
     heartRate: zoneReport(
       activities.map((a) => ({
         minutes: a.minutes,
-        zones: a.hrZones?.map((secs, i) => ({ id: `Z${i + 1}`, secs: secs ?? 0 })),
+        zones: a.ignoreHeart
+          ? null
+          : a.hrZones?.map((secs, i) => ({ id: `Z${i + 1}`, secs: secs ?? 0 })),
       })),
     ),
   };

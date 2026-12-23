@@ -25,11 +25,14 @@ const checkpoint = z.object({
   retryAt: z.number().nonnegative(),
 });
 function invalidated(old: Day[], next: Map<string, Day>) {
+  // A presentation-only chart appearing after a client upgrade doesn't invalidate sensor data.
+  const fingerprint = (row: Summary) =>
+    JSON.stringify(row, (key, value) => (key === "skyline_chart_bytes" ? undefined : value));
   const changes = new Map<string, string>();
-  for (const day of old) for (const item of day.rows) changes.set(item.id, JSON.stringify(item));
+  for (const day of old) for (const item of day.rows) changes.set(item.id, fingerprint(item));
   for (const day of next.values())
     for (const item of day.rows) {
-      if (changes.get(item.id) === JSON.stringify(item)) changes.delete(item.id);
+      if (changes.get(item.id) === fingerprint(item)) changes.delete(item.id);
       else changes.set(item.id, "changed");
     }
   return changes.size
@@ -209,8 +212,9 @@ export class ActivityCache {
   async resource<K extends Kind>(
     kind: K,
     activity?: string,
-  ): Promise<{ value: Resource<K>; checkedAt: number } | undefined> {
-    const key = activity ? `${kind}:${activity}` : kind;
+    windowOnly = false,
+  ): Promise<{ value: Resource<K>; checkedAt: number; range: Range } | undefined> {
+    const key = windowOnly ? `${kind}:window` : activity ? `${kind}:${activity}` : kind;
     const item = this.persistent ? await this.entries.get(key) : this.resources.get(key);
     if (
       !item ||
@@ -222,6 +226,7 @@ export class ActivityCache {
     try {
       return {
         value: parseResource(kind, item.value, item.range, activity),
+        range: item.range,
         checkedAt: item.checkedAt,
       };
     } catch {
