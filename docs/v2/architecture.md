@@ -30,11 +30,11 @@ TrainLog ships one application. The same `src/app/main.tsx` entry, weekly dashbo
 
 The sign-in screen derives available methods from the current origin, exact registered callback and provider approval. Enabling OAuth leaves local API-key access intact. Browser preferences, query parameters and failed authorization cannot enable additional methods.
 
-| Where TrainLog runs | While approval is pending | After OAuth is enabled |
+| Where TrainLog runs | OAuth disabled | OAuth enabled |
 |---|---|---|
 | Local HTML file or private loopback server without a registered callback | Personal API key | Personal API key |
 | Registered loopback address in a top-level window | Personal API key | OAuth or personal API key |
-| GitHub Pages at its registered callback | Download for local use | OAuth only |
+| GitHub Pages at its registered callback | Download for local use | OAuth sign-in and download for local use |
 | Other shared origins or embedded frames | No sign-in | No sign-in until the host is registered and the app is opened in its own tab |
 
 The local key form is for the owner's own data. Restrict key entry, restoration and use to top-level local files and loopback. Shared deployments follow the [API terms](https://www.intervals.icu/api-terms/). OAuth uses a public client with authorization code and S256 PKCE. Validate state, callback, expiry, issuer and scope. Process any callback before restoring a key. On failure, return to sign-in without opening a different session. Switching methods requires disconnecting the active session.
@@ -43,7 +43,7 @@ The browser calls the same HTTPS REST endpoints with either method. The infrastr
 
 Credentials and summaries stay in memory by default. With explicit device consent, save a verified API key and athlete ID in unencrypted local storage and use a disposable, per-athlete IndexedDB cache. Older key-only consent never opts the athlete into persistent training data. OAuth tokens remain in memory. Never import V1 keys, sync credentials between devices or embed them in a build. Disconnect clears local access and the corresponding cache. Revoke a grant or regenerate a key separately at the provider.
 
-[Gate A](feasibility.md#gate-a-standalone-html-and-oauth) verifies each sign-in method and deployment. Local read-only work can proceed while approval is pending. [Gate B](feasibility.md#gate-b-shared-configuration) still blocks shared configuration writes for both methods.
+[Gate A](feasibility.md#gate-a-standalone-html-and-oauth) verifies each sign-in method and deployment. Client 2747 is approved. Account-level verification remains open. [Gate B](feasibility.md#gate-b-shared-configuration) still blocks shared configuration writes for both methods.
 
 ## Decision register
 

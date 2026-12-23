@@ -18,7 +18,7 @@ npm run build
 
 ## GitHub Pages
 
-The [TrainLog V2 workflow](../.github/workflows/trainlog-v2.yml) verifies pull requests. Changes to V2 or its workflow on `main` publish the tested `v2/dist/` artifact to [TrainLog](https://vip32.github.io/TrainLog/). To deploy again, use **Actions → TrainLog V2 → Run workflow** on `main`. Use GitHub Actions as the repository's Pages source. After approval, set the repository variable `TRAINLOG_OAUTH_APPROVED` to `true` and run the workflow again. Never set an athlete key in the workflow.
+The [TrainLog V2 workflow](../.github/workflows/trainlog-v2.yml) verifies pull requests. Changes to V2 or its workflow on `main` publish the tested `v2/dist/` artifact to [TrainLog](https://vip32.github.io/TrainLog/). To deploy again, use **Actions → TrainLog V2 → Run workflow** on `main`. Use GitHub Actions as the repository's Pages source. The repository variable `TRAINLOG_OAUTH_APPROVED` enables hosted OAuth when set to `true`. To suspend hosted sign-in, set it to `false` and run the workflow again. Never set an athlete key in the workflow.
 
 ## Sign in
 
@@ -26,7 +26,9 @@ On a local file or private loopback host, enter a personal key from [Developer S
 
 Reloading forgets the key by default. **Remember this device** saves the verified key and athlete ID in local storage after a successful read and enables an athlete-specific Dexie cache in IndexedDB. These records are unencrypted. Use a trusted browser only. Keys remembered before activity caching was added keep their original key-only consent. To opt in to caching, disconnect and reconnect with the checkbox selected. Storage support on local files depends on browser policy. If storage or requests are blocked, use the loopback host. **Disconnect** removes the V2 key and its activity cache on this origin. V1 settings stay separate.
 
-OAuth approval is pending. Until approval the shared page offers a local download. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/). After approval, set `TRAINLOG_OAUTH_APPROVED=true` for the same build command and verify [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth) before release. Client 2747 uses the exact registered callbacks, S256 PKCE and activity read access. OAuth tokens remain in memory. On registered loopback addresses both options appear after approval. Disconnect before switching methods. Local key access continues to work after approval.
+Public client `2747` is approved. On [GitHub Pages](https://vip32.github.io/TrainLog/), choose **Connect with Intervals.icu** for the weekly dashboard. OAuth uses S256 PKCE and requests only `ACTIVITY:READ`. Tokens stay in memory until reload or disconnect. Full history sync remains available through the local download. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/).
+
+To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
 The dashboard loads the current Monday–Sunday week first and checks recent history in the background. Navigate weeks or refresh manually. Choose 1, 5 or 10 minutes for automatic refresh. This setting lasts for the session until shared settings are available. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete week. Clearing browser data never deletes records at the provider.
 

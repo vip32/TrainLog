@@ -6,7 +6,7 @@
 
 | Gate | Decision affected | Evidence available | Evidence still needed |
 |---|---|---|---|
-| A · Authentication | Q4, Q11, Q22, Q32, Q68–Q74 | Public client registered with approval pending. Single-app key and PKCE flows tested against fixtures. | Verify an actual read and local disconnect on each target. OAuth also needs an approved callback, token exchange and revocation test. |
+| A · Authentication | Q4, Q11, Q22, Q32, Q68–Q74 | Public client 2747 approved. The Pages authorization request reached the provider login screen. Single-app key and PKCE flows tested against fixtures. | Verify an actual read and local disconnect on each target. OAuth also needs a completed callback, token exchange and revocation test. |
 | B · Shared configuration | Q44, Q56–Q59, Q72–Q73, Q82, Q89 | Calendar schema and V1 event writer reviewed. No documented conditional update found on single-event PUT. | Provider acceptance of this use, independent discovery, round trip, conflicting writes, recovery and cleanup. |
 
 Both checks start in P1. Use a disposable test account or explicitly authorized test records. Keep real credentials, callback URLs with query strings, raw account data and screenshots of private calendars out of test reports. CI uses fixtures. A live test runs separately with deliberate authorization.
@@ -36,7 +36,7 @@ A [form-encoded request may avoid preflight](https://developer.mozilla.org/en-US
 
 ### A1. Prove the hosted control first
 
-1. TrainLog public client `2747` was registered with PKCE and callbacks `http://localhost:5173/`, `http://127.0.0.1:8764/` and `https://vip32.github.io/TrainLog/`. Confirm approval and the exact callback before a live test. Keep CI on intercepted providers. Test the Pages subpath before deployment. Avoid sharing a loopback origin with a running V1 instance.
+1. TrainLog public client `2747` was approved with PKCE and callbacks `http://localhost:5173/`, `http://127.0.0.1:8764/` and `https://vip32.github.io/TrainLog/`. Confirm the exact callback before a live test. Keep CI on intercepted providers. Test the Pages subpath before deployment. Avoid sharing a loopback origin with a running V1 instance.
 2. Start from a clean browser. Generate a fresh verifier, S256 challenge and unpredictable state per attempt. Bind the response to the initiating browser, origin, redirect and short-lived session. Avoid persisting athlete data in session-only mode. Validate state, reject mismatched or replayed callbacks and remove transient URL material immediately.
 3. Exchange the code directly from the browser using the documented public-client form. Verify that the response is readable, identity resolves, returned permissions are enforced and one authorized read succeeds. Record sanitized status and CORS outcomes. No client secret, API proxy, user key or credentials in built files.
 4. Exercise cancel, wrong state, denied scopes, expired code, reload and a second attempt. Verify sign-out, optional remembered sessions, app-wide disconnection and scope changes between two independent profiles. Distinguish stale access from a temporary outage.

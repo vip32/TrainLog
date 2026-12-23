@@ -211,10 +211,10 @@ async function hosting(browser, folder) {
   await page.getByText(expected).waitFor();
   assert.equal(await page.locator("input").count(), 0);
   assert.equal(mock.reads.length, 0);
+  const link = page.getByRole("link", { name: /Download TrainLog/ });
+  assert.equal(await link.getAttribute("href"), "./TrainLog.html");
+  assert.equal(await link.getAttribute("download"), "TrainLog.html");
   if (folder === pending) {
-    const link = page.getByRole("link", { name: /Download TrainLog/ });
-    assert.equal(await link.getAttribute("href"), "./TrainLog.html");
-    assert.equal(await link.getAttribute("download"), "TrainLog.html");
     await page.goto(`${hosted}TrainLog.html`);
     await page.getByText(expected).waitFor();
     assert.equal(await page.locator("input").count(), 0);

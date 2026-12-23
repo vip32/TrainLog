@@ -141,19 +141,20 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
               </form>
             )}
             {!key &&
-              !oauth &&
               (window.top !== window.self ? (
                 <p>Open TrainLog in its own tab to sign in.</p>
               ) : (
                 <>
+                  {!oauth && (
+                    <p>
+                      {__OAUTH_ENABLED__
+                        ? "Open the registered application address to sign in."
+                        : "Online sign-in will be available after OAuth approval."}
+                    </p>
+                  )}
                   <p>
-                    {__OAUTH_ENABLED__
-                      ? "Open the registered application address to sign in."
-                      : "Online sign-in will be available after OAuth approval."}
-                  </p>
-                  <p>
-                    For personal use, download TrainLog and open the HTML file on your computer. You
-                    can connect with your own API key there.
+                    For full history sync, download TrainLog and open the HTML file on your
+                    computer. Connect there with your personal API key.
                   </p>
                   <a href="./TrainLog.html" download="TrainLog.html">
                     Download TrainLog for local use
