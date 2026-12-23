@@ -16,6 +16,7 @@ const fixtureKey = "synthetic-personal";
 const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
 const saved = (page) => page.evaluate((slot) => localStorage.getItem(slot), personalSlot);
 const errors = [];
+const allReads = "ACTIVITY:READ,WELLNESS:READ,CALENDAR:READ,SETTINGS:READ";
 async function setup(browser, folder, base) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   context.setDefaultTimeout(7500);
@@ -42,7 +43,7 @@ async function setup(browser, folder, base) {
         const q = url.searchParams;
         assert.equal(q.get("client_id"), "2747");
         assert.equal(q.get("redirect_uri"), base);
-        assert.equal(q.get("scope"), "ACTIVITY:READ");
+        assert.equal(q.get("scope"), allReads);
         assert.equal(q.get("code_challenge_method"), "S256");
         challenge = q.get("code_challenge");
         const dest = `${base}?code=test&state=${q.get("state")}`;
@@ -67,7 +68,7 @@ async function setup(browser, folder, base) {
           json: {
             token_type: "Bearer",
             access_token: "synthetic",
-            scope: "ACTIVITY:READ",
+            scope: mock.grant ?? "ACTIVITY:READ",
             athlete: { id: "test" },
           },
         });
@@ -121,7 +122,7 @@ async function setup(browser, folder, base) {
 }
 async function connect(page, remember) {
   await page.locator("#credential").fill(fixtureKey);
-  await page.getByRole("checkbox").setChecked(remember);
+  await page.getByLabel("Remember this device").setChecked(remember);
   await click(page, "Connect");
 }
 const loaded = (page) => page.getByText("Morning spin").waitFor();
@@ -209,7 +210,7 @@ async function hosting(browser, folder) {
   await page.goto(`${hosted}?personal=true&auth=key`);
   const expected = folder === enabled ? /Connect with Intervals/ : /after OAuth approval/;
   await page.getByText(expected).waitFor();
-  assert.equal(await page.locator("input").count(), 0);
+  assert.equal(await page.locator("input:not([type=checkbox])").count(), 0);
   assert.equal(mock.reads.length, 0);
   const link = page.getByRole("link", { name: /Download TrainLog/ });
   assert.equal(await link.getAttribute("href"), "./TrainLog.html");
@@ -217,7 +218,7 @@ async function hosting(browser, folder) {
   if (folder === pending) {
     await page.goto(`${hosted}TrainLog.html`);
     await page.getByText(expected).waitFor();
-    assert.equal(await page.locator("input").count(), 0);
+    assert.equal(await page.locator("input:not([type=checkbox])").count(), 0);
   } else {
     mock.method = "oauth";
     await click(page, "Connect with Intervals.icu");
@@ -228,7 +229,7 @@ async function hosting(browser, folder) {
     await click(page, "Disconnect");
     await page.getByText(expected).waitFor();
     assert.equal(await page.evaluate(() => sessionStorage.length), 0);
-    assert.equal(await page.locator("input").count(), 0);
+    assert.equal(await page.locator("input:not([type=checkbox])").count(), 0);
   }
   assert.equal(await saved(page), "synthetic");
   await page.context().close();
@@ -369,8 +370,12 @@ async function recentHistory(browser) {
   await page.context().close();
 }
 
-async function allHistory(browser) {
-  const { page } = await setup(browser, "dist", loopback);
+async function allHistory(browser, oauth = false) {
+  const { page, mock } = await setup(browser, oauth ? enabled : "dist", oauth ? hosted : loopback);
+  if (oauth) {
+    mock.method = "oauth";
+    mock.grant = allReads;
+  }
   const sample = (id, day, name) => ({
     id,
     start_date_local: `${day}T09:30:00`,
@@ -388,6 +393,7 @@ async function allHistory(browser) {
   ];
   const calls = [];
   let incomplete = false;
+  let restricted = false;
   let blocked = true;
   let denied = false;
   const headers = {
@@ -399,7 +405,8 @@ async function allHistory(browser) {
       url = new URL(req.url());
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     assert.equal(req.method(), "GET");
-    assert.ok(req.headers().authorization?.startsWith("Basic "));
+    if (oauth) assert.equal(req.headers().authorization, "Bearer synthetic");
+    else assert.ok(req.headers().authorization?.startsWith("Basic "));
     const path = url.pathname.split("/").at(-1),
       q = url.searchParams;
     const oldest = q.get("oldest"),
@@ -412,13 +419,12 @@ async function allHistory(browser) {
       case "activities": {
         if (blocked && oldest === "2025-01-01") return route.abort();
         if (incomplete && oldest === "2025-01-01") return ok([]);
-        return ok(
-          rides.filter(
-            (a) =>
-              a.start_date_local.slice(0, 10) >= oldest &&
-              a.start_date_local.slice(0, 10) <= newest,
-          ),
+        const result = rides.filter(
+          (a) =>
+            a.start_date_local.slice(0, 10) >= oldest && a.start_date_local.slice(0, 10) <= newest,
         );
+        if (restricted && oldest <= "2025-02-01" && newest >= "2025-02-01") result.push({});
+        return ok(result);
       }
       case "wellness":
         return denied
@@ -446,14 +452,23 @@ async function allHistory(browser) {
       }
     }
   });
-  await connect(page, true);
-  await page.getByText("Today ride").waitFor();
+  const signIn = async (persist = true) => {
+    if (oauth) {
+      const option = page.getByLabel("Cache training data on this device");
+      assert.equal(await option.isChecked(), false);
+      await option.setChecked(persist);
+      await click(page, "Connect with Intervals.icu");
+    } else await connect(page, true);
+    await page.getByText("Today ride").waitFor();
+  };
+  await signIn();
   const open = () => page.getByRole("button", { name: /History sync/ }).click();
   await open();
   await page.getByLabel("Cache profile").selectOption("Complete");
   await click(page, "Sync all");
   await page.getByText(/Connection interrupted/).waitFor();
   await page.reload();
+  if (oauth) await signIn();
   await page.getByText(/Connection interrupted/).waitFor();
   await open();
   blocked = false;
@@ -465,6 +480,7 @@ async function allHistory(browser) {
   await click(page, "Pause");
   await page.getByText(/Sync paused/).waitFor();
   await page.reload();
+  if (oauth) await signIn();
   await page.getByText(/Sync paused/).waitFor();
   await open();
   await click(page, "Resume");
@@ -473,9 +489,11 @@ async function allHistory(browser) {
   assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
   await page.getByText(/3 activities ·/).waitFor();
   const inspect = () =>
-    page.evaluate(async () => {
+    page.evaluate(async (hostedSync) => {
       const db = await new Promise((resolve, reject) => {
-        const req = indexedDB.open("trainlog:v2:intervals:test");
+        const req = indexedDB.open(
+          hostedSync ? "trainlog:v2:intervals:oauth:test" : "trainlog:v2:intervals:test",
+        );
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
@@ -492,10 +510,77 @@ async function allHistory(browser) {
       } finally {
         db.close();
       }
-    });
+    }, oauth);
   const saved = await inspect();
   assert.equal(saved.entries.length, 14);
   assert.doesNotMatch(JSON.stringify(saved), /discard-me|synthetic-personal/);
+  if (oauth) {
+    assert.doesNotMatch(JSON.stringify(saved), /synthetic|Bearer|access_token/);
+    assert.deepEqual(
+      await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+      [0, 0],
+    );
+    await page.getByLabel("Go to week").fill("2025-03-04");
+    await click(page, "Early ride");
+    await page.getByText(/182 W/).waitFor();
+    assert.equal(calls.filter((r) => r[0] === "old").length, 1);
+    await page.reload();
+    mock.grant = "ACTIVITY:READ";
+    calls.length = 0;
+    await signIn();
+    await open();
+    await page.getByText(/Access not granted for wellness/).waitFor();
+    assert.ok(
+      !(await inspect()).entries.some((e) =>
+        ["wellness", "seasons", "sports", "settings", "device", "events"].includes(e.kind),
+      ),
+    );
+    await click(page, "Resync all");
+    await page
+      .getByText(
+        /Checking activity index|Activities · 2026|Activities · 2025|Power curves|Pace curves|Sensor data|Activity details/,
+      )
+      .first()
+      .waitFor();
+    await page.getByText(/Sync complete/).waitFor({ timeout: 18000 });
+    assert.ok(
+      !calls.some(([path]) =>
+        ["0", "sport-settings", "desktop", "wellness", "events"].includes(path),
+      ),
+    );
+    assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
+    await click(page, "Disconnect");
+    await page.getByLabel("Cache training data on this device").waitFor();
+    const databases = () =>
+      page.evaluate(async () =>
+        (await indexedDB.databases()).filter((db) => db.name.startsWith("trainlog:v2:")),
+      );
+    assert.deepEqual(await databases(), []);
+    restricted = true;
+    await signIn(false);
+    await open();
+    await click(page, "Sync all");
+    await page.getByText(/Finished with unavailable data/).waitFor({ timeout: 18000 });
+    await page.getByText(/restricted activities/).waitFor();
+    await page.getByText(/3 activities ·/).waitFor();
+    assert.deepEqual(await databases(), []);
+    await page.reload();
+    await page.getByRole("button", { name: "Connect with Intervals.icu" }).waitFor();
+    mock.grant = "SETTINGS:READ";
+    const count = calls.length;
+    await click(page, "Connect with Intervals.icu");
+    await page.getByText(/Sign-in failed/).waitFor();
+    assert.equal(calls.length, count);
+    assert.deepEqual(
+      await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+      [0, 0],
+    );
+    await page.context().close();
+    console.log(
+      "Hosted OAuth history passed full and reduced grants, sign-in recovery, storage isolation and cleanup",
+    );
+    return;
+  }
   // Next day, two tabs share one index check and reuse unchanged streams.
   const day = new Date(2026, 11, 24, 12);
   await page.clock.setFixedTime(day);
@@ -558,6 +643,7 @@ for (const folder of [pending, enabled]) {
 for (const engine of [chromium, firefox]) {
   const browser = await engine.launch();
   try {
+    await allHistory(browser, true);
     await allHistory(browser);
     await recovery(browser);
     await recentHistory(browser);

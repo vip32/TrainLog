@@ -10,7 +10,7 @@ import {
   Unavailable,
 } from "./activities";
 import type { ActivityCache } from "./activityCache";
-import { type IndexRow, type Kind, readIndex, readResource } from "./resources";
+import { excludedResources, type IndexRow, type Kind, readIndex, readResource } from "./resources";
 
 type Task = { kind: Kind | "activities"; range: Range; id?: string; label: string };
 const recent = (today: string) =>
@@ -125,6 +125,7 @@ export function createHistory(
   stop: AbortSignal,
   execute: Execute,
 ): History {
+  const excluded = excludedResources(auth);
   let controller: AbortController | undefined;
   const listeners = new Set<() => void>();
   cache.onHistory = () => {
@@ -164,15 +165,25 @@ export function createHistory(
       try {
         await cache.save(signal, current);
         const range = { oldest: lower(chosen, today), newest: today };
-        const index = await execute(signal, () => readIndex(auth, range, signal));
-        const tasks = plan(chosen, today, index, await cache.earliest());
+        const { rows: index, hidden } = await execute(signal, () => readIndex(auth, range, signal));
+        const tasks = plan(chosen, today, index, await cache.earliest()).filter(
+          (t) => t.kind === "activities" || !excluded.includes(t.kind),
+        );
         const digest = await crypto.subtle.digest(
           "SHA-256",
-          new TextEncoder().encode(JSON.stringify([today, chosen, index, tasks.length])),
+          new TextEncoder().encode(
+            JSON.stringify([today, chosen, index, hidden, tasks.length, excluded]),
+          ),
         );
         const signature = Array.from(new Uint8Array(digest)).join(".");
         if (signature !== current.signature || current.done > tasks.length)
-          current = { ...current, signature, done: 0, skipped: 0, unavailable: [] };
+          current = {
+            ...current,
+            signature,
+            done: 0,
+            skipped: hidden,
+            unavailable: hidden ? ["restricted activities"] : [],
+          };
         current = { ...current, total: tasks.length };
         if (chosen.profile === "Minimal" && !current.done) await cache.trim(signal, range.oldest);
         // Daily checks reuse only streams left after all activity invalidations.
@@ -201,11 +212,15 @@ export function createHistory(
           await execute(signal, async () => {
             if (task.kind === "activities") {
               const batch = await fetchRange(auth, task.range, signal);
-              if (batch.skipped || !matches(index, task.range, batch.rows))
+              if (
+                batch.skipped !== batch.hidden ||
+                batch.hidden > hidden ||
+                !matches(index, task.range, batch.rows)
+              )
                 throw new ReadFailure("partial");
               await cache.replace(
                 task.range,
-                { rows: batch.rows, checkedAt: Date.now() },
+                { rows: batch.rows, checkedAt: Date.now(), partial: batch.hidden > 0 },
                 signal,
                 next,
               );
@@ -280,6 +295,11 @@ export function createHistory(
     }
   }
   return {
+    excluded: [
+      ...(excluded.includes("wellness") ? ["wellness"] : []),
+      ...(excluded.includes("events") ? ["calendar and seasons"] : []),
+      ...(excluded.includes("settings") ? ["athlete and sport settings"] : []),
+    ],
     run,
     status: () => cache.status(),
     pause: () => cache.pause(),

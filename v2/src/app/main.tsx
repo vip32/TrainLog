@@ -27,9 +27,11 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
   const [session, setSession] = useState(initial);
   const [message, setMessage] = useState(error);
   const [starting, setStarting] = useState(false);
+  const [cacheHistory, setCacheHistory] = useState(false);
   const exit = useCallback(
     (expired: boolean, clearFailed: boolean) => {
       setSession(null);
+      setCacheHistory(false);
       setMessage(
         clearFailed
           ? "Clear this site’s browser data to finish disconnecting."
@@ -43,6 +45,11 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
     [session],
   );
   useEffect(() => {
+    if (oauth && session && session === oauthSession)
+      return oauth.watch(() => {
+        session.release();
+        exit(true, false);
+      });
     if (key && session && session === keySession)
       return key.watch(() => {
         session.release();
@@ -63,7 +70,22 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
             {oauth && (
               <>
                 <p>
-                  Sign in to read your weekly activities. Reload or disconnect to end this session.
+                  Sign in to view your week and sync your activity history. Choose which read
+                  permissions to grant. Wellness, calendar and settings are optional.
+                </p>
+                <label className="remember">
+                  <input
+                    type="checkbox"
+                    checked={cacheHistory}
+                    disabled={starting}
+                    onChange={(event) => setCacheHistory(event.target.checked)}
+                  />{" "}
+                  Cache training data on this device
+                </label>
+                <p className="hint">
+                  {cacheHistory
+                    ? "Other apps on this site can read cached activities, streams and permitted data. Use a trusted device. Sign in again with this option to resume, or disconnect to clear the cache."
+                    : "Reloading ends this session and clears its data. Your sign-in token stays in memory."}
                 </p>
                 <button
                   type="button"
@@ -73,7 +95,7 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                     setStarting(true);
                     setMessage("");
                     try {
-                      await oauth.start();
+                      await oauth.start(cacheHistory);
                     } catch {
                       setStarting(false);
                       setMessage("Sign-in could not start. Allow session storage and try again.");
@@ -153,8 +175,8 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                     </p>
                   )}
                   <p>
-                    For full history sync, download TrainLog and open the HTML file on your
-                    computer. Connect there with your personal API key.
+                    Prefer a personal API key? Download TrainLog and open the HTML file on your
+                    computer.
                   </p>
                   <a href="./TrainLog.html" download="TrainLog.html">
                     Download TrainLog for local use

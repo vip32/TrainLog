@@ -40,6 +40,7 @@ export type Detail = {
   checkedAt: number;
 };
 export interface History {
+  readonly excluded: string[];
   status(): Promise<Progress | undefined>;
   run(policy?: Policy): Promise<void>;
   pause(): void;
@@ -48,7 +49,7 @@ export interface History {
   subscribe(fn: () => void): () => void;
 }
 export interface Connection {
-  readonly history?: History;
+  readonly history: History;
   usage(): Promise<{ days: number; activities: number; bytes: number }>;
   subscribe(week: CalendarWeek, signal: AbortSignal, notify: (data: Snapshot) => void): void;
   load(

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ActivityAuth } from "./activities";
+import { type ActivityAuth, athleteId, type ReadScope, readScopes } from "./activities";
 
 const sessionKey = "trainlog:v2:pkce";
 const transaction = z.strictObject({
@@ -9,12 +9,13 @@ const transaction = z.strictObject({
   redirect: z.string(),
   issuer: z.string(),
   started: z.number(),
+  cacheHistory: z.boolean(),
 });
 const grant = z.object({
   token_type: z.literal("Bearer"),
   access_token: z.string().min(1),
   scope: z.string(),
-  athlete: z.object({ id: z.string().min(1) }),
+  athlete: z.object({ id: athleteId }),
 });
 
 function encode(bytes: Uint8Array) {
@@ -31,6 +32,22 @@ function nonce() {
 // response to an opaque origin or embed a secret in the client.
 export class PublicClient implements ActivityAuth {
   private token?: string;
+  reads = new Set<ReadScope>();
+  cacheHistory = false;
+  private channel?: BroadcastChannel;
+  watch(changed: () => void) {
+    const channel = this.channel;
+    if (!channel) return;
+    channel.onmessage = ({ data }) => {
+      if (data === "disconnect" || (data?.grant && data.grant !== [...this.reads].join(","))) {
+        this.reset();
+        changed();
+      }
+    };
+    return () => {
+      channel.onmessage = null;
+    };
+  }
   athleteId?: string;
   private generation = 0;
   constructor(
@@ -49,9 +66,9 @@ export class PublicClient implements ActivityAuth {
     )
       throw Error("Unsupported callback");
   }
-  async start() {
+  async start(cacheHistory = false) {
     this.checkTarget();
-    this.logout();
+    this.reset();
     const state = nonce(),
       verifier = nonce();
     const challenge = encode(
@@ -63,6 +80,7 @@ export class PublicClient implements ActivityAuth {
         state,
         verifier,
         started: Date.now(),
+        cacheHistory,
         client: this.client,
         redirect: this.redirect,
         issuer: this.issuer,
@@ -71,7 +89,7 @@ export class PublicClient implements ActivityAuth {
     const params = new URLSearchParams({
       client_id: this.client,
       redirect_uri: this.redirect,
-      scope: "ACTIVITY:READ",
+      scope: readScopes.map((scope) => `${scope}:READ`).join(","),
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -83,7 +101,7 @@ export class PublicClient implements ActivityAuth {
     history.replaceState(null, "", location.pathname);
     this.checkTarget();
     const raw = sessionStorage.getItem(sessionKey);
-    this.logout();
+    this.reset();
     const generation = this.generation;
     const tx = transaction.parse(JSON.parse(raw ?? "null"));
     const elapsed = Date.now() - tx.started;
@@ -115,9 +133,18 @@ export class PublicClient implements ActivityAuth {
     });
     if (!response.ok) throw Error("Exchange failed");
     const data = grant.parse(await response.json());
-    if (!data.scope.split(",").some((scope) => /^ACTIVITY:(READ|WRITE)$/.test(scope)))
-      throw Error("Permission required");
+    const granted = new Set(data.scope.split(",").map((s) => s.trim()));
+    const reads = new Set(
+      readScopes.filter((scope) => granted.has(`${scope}:READ`) || granted.has(`${scope}:WRITE`)),
+    );
+    if (!reads.has("ACTIVITY")) throw Error("Permission required");
     if (generation !== this.generation) throw Error("Session changed");
+    this.reads = reads;
+    this.cacheHistory = tx.cacheHistory;
+    if (typeof BroadcastChannel !== "undefined") {
+      this.channel = new BroadcastChannel(`trainlog:v2:oauth:${data.athlete.id}`);
+      this.channel.postMessage({ grant: [...reads].join(",") });
+    }
     this.token = data.access_token;
     this.athleteId = data.athlete.id;
   }
@@ -126,6 +153,14 @@ export class PublicClient implements ActivityAuth {
     return `Bearer ${this.token}`;
   }
   logout() {
+    this.channel?.postMessage("disconnect");
+    this.reset();
+  }
+  private reset() {
+    this.channel?.close();
+    this.channel = undefined;
+    this.reads.clear();
+    this.cacheHistory = false;
     this.generation++;
     this.token = undefined;
     this.athleteId = undefined;

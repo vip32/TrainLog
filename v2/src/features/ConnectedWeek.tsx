@@ -252,7 +252,7 @@ export function ConnectedWeek({
           </small>
         </p>
       )}
-      {session.history && data && (
+      {data && (
         <HistoryPanel session={session} history={session.history} exit={exit} select={select} />
       )}
       {active?.warning && <p role="status">{active.warning}</p>}
@@ -272,11 +272,8 @@ export function ConnectedWeek({
               Incomplete data · {active.skipped} unavailable. Totals include usable activities only.
             </p>
           )}
-          <TrainingWeek
-            report={weekReport(active.activities)}
-            open={session.history ? setDetail : undefined}
-          />
-          {session.history && focused && (
+          <TrainingWeek report={weekReport(active.activities)} open={setDetail} />
+          {focused && (
             <ActivityDetail
               key={focused.id + active.checkedAt}
               session={session}

@@ -11,6 +11,7 @@ import {
 } from "./activities";
 import { ActivityCache, type Batch } from "./activityCache";
 import { createHistory } from "./history";
+import { excludedResources } from "./resources";
 
 const MINUTE = 60000;
 type State = {
@@ -33,7 +34,12 @@ function report(state: State, data: Batch, week: CalendarWeek, skipped = 0): Sna
     skipped,
     checkedAt: data.checkedAt,
     persistent: state.cache.persistent,
-    warning: state.warning || state.cache.warning,
+    warning:
+      state.warning ||
+      state.cache.warning ||
+      (data.partial
+        ? "Some activities were restricted. Showing saved records until verified."
+        : undefined),
   };
 }
 
@@ -77,7 +83,6 @@ export function connection(auth: ActivityAuth): Connection {
   return {
     get history() {
       const state = current;
-      if (!auth.remember) return undefined;
       state.history ??= createHistory(
         auth,
         state.cache,
@@ -136,6 +141,7 @@ export function connection(auth: ActivityAuth): Connection {
         signal.throwIfAborted();
         if (
           saved &&
+          !saved.partial &&
           (!force || saved.checkedAt !== previous?.checkedAt) &&
           Date.now() - saved.checkedAt < MINUTE
         )
@@ -143,9 +149,15 @@ export function connection(auth: ActivityAuth): Connection {
         const result = await attempt(state, signal, () => fetchRange(auth, week, signal));
         signal.throwIfAborted();
         const batch = { rows: result.rows, checkedAt: Date.now() };
+        // OAuth only reopens a device cache after a fresh authorized activity response.
+        if (auth.cacheHistory && !cache.persistent && result.skipped === result.hidden) {
+          cache.open(`oauth:${owner}`);
+          await cache.restrict(excludedResources(auth), signal);
+          signal.throwIfAborted();
+        }
         // A placeholder, truncated row or conflicting duplicate cannot prove absence.
         if (result.skipped) {
-          if (saved) throw new ReadFailure("partial");
+          if (saved && !saved.partial) throw new ReadFailure("partial");
           return report(state, batch, week, result.skipped);
         }
         state.warning ??= auth.remember?.(owner);
@@ -164,7 +176,7 @@ export function connection(auth: ActivityAuth): Connection {
       const range: Range = { oldest: before(week.today, 89), newest: before(week.oldest, 1) };
       await synchronized(state, signal, async () => {
         const saved = await state.cache.read(range);
-        if (saved && Date.now() - saved.checkedAt < 60 * MINUTE) return;
+        if (saved && !saved.partial && Date.now() - saved.checkedAt < 60 * MINUTE) return;
         const result = await attempt(state, signal, () => fetchRange(auth, range, signal));
         if (result.skipped) throw new ReadFailure("partial");
         await state.cache.replace(range, { rows: result.rows, checkedAt: Date.now() }, signal);
@@ -179,6 +191,7 @@ export function connection(auth: ActivityAuth): Connection {
     async disconnect() {
       const state = retire();
       if (auth.savedOwner) state.cache.open(auth.savedOwner);
+      if (auth.cacheHistory && auth.athleteId) state.cache.open(`oauth:${auth.athleteId}`);
       try {
         auth.logout();
       } finally {

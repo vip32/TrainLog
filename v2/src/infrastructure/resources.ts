@@ -2,10 +2,12 @@ import { z } from "zod";
 import {
   AccessDenied,
   type ActivityAuth,
+  isPlaceholder,
   type Range,
   ReadFailure,
   request,
   row,
+  scopeFor,
 } from "./activities";
 
 const num = z.number().nullish(),
@@ -183,8 +185,10 @@ export async function readIndex(auth: ActivityAuth, range: Range, signal: AbortS
     },
     signal,
   );
-  const result = z.array(indexed).safeParse(raw);
-  if (!result.success) throw new ReadFailure(Array.isArray(raw) ? "partial" : "malformed");
+  if (!Array.isArray(raw)) throw new ReadFailure("malformed");
+  const visible = raw.filter((item) => !isPlaceholder(item));
+  const result = z.array(indexed).safeParse(visible);
+  if (!result.success) throw new ReadFailure("partial");
   const rows = result.data.sort((a, b) => a.id.localeCompare(b.id));
   if (
     rows.some(
@@ -195,7 +199,24 @@ export async function readIndex(auth: ActivityAuth, range: Range, signal: AbortS
     )
   )
     throw new ReadFailure("partial");
-  return rows;
+  return { rows, hidden: raw.length - rows.length };
+}
+const route = {
+  settings: "",
+  device: "/settings/desktop",
+  sports: "/sport-settings",
+  wellness: "/wellness",
+  events: "/events",
+  seasons: "/events",
+  power: "/activity-power-curves",
+  pace: "/activity-pace-curves",
+  detail: "/detail",
+  streams: "/streams",
+} as const;
+
+export function excludedResources(auth: ActivityAuth) {
+  const kinds = Object.keys(route) as Kind[];
+  return kinds.filter((kind) => auth.reads && !auth.reads.has(scopeFor(route[kind])));
 }
 export async function readResource(
   auth: ActivityAuth,
@@ -205,18 +226,6 @@ export async function readResource(
   signal: AbortSignal,
   activity?: string,
 ): Promise<Entry> {
-  const route = {
-    settings: "",
-    device: "/settings/desktop",
-    sports: "/sport-settings",
-    wellness: "/wellness",
-    events: "/events",
-    seasons: "/events",
-    power: "/activity-power-curves",
-    pace: "/activity-pace-curves",
-    detail: "/detail",
-    streams: "/streams",
-  } as const;
   let params: Record<string, string> = {};
   switch (kind) {
     case "events":
@@ -245,8 +254,11 @@ export async function readResource(
       break;
   }
   const raw = await request(auth, route[kind], params, signal, activity);
-  if (kind === "settings" && z.object({ id: z.string() }).safeParse(raw).data?.id !== owner)
-    throw new AccessDenied();
+  if (kind === "settings") {
+    const profile = z.object({ id: z.string().min(1) }).safeParse(raw);
+    if (!profile.success) throw new ReadFailure("malformed");
+    if (profile.data.id !== owner) throw new AccessDenied();
+  }
   const value = parseResource(kind, raw, range, activity);
   const key = activity ? `${kind}:${activity}` : kind;
   return {

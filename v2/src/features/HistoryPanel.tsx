@@ -196,7 +196,10 @@ export function HistoryPanel({
           )}
           <p>{descriptions[policy.profile]}</p>
           <small>
-            Includes wellness, calendar, settings and effort curves. Remote data stays unchanged.
+            {history.excluded.length
+              ? `Access not granted for ${history.excluded.join(", ")}. Sync skips these data.`
+              : "Includes wellness, calendar, settings and effort curves."}{" "}
+            Remote data stays unchanged.
           </small>
           <div className="controls">
             {progress && ["paused", "error"].includes(progress.status) && (

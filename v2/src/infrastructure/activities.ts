@@ -2,7 +2,11 @@ import { z } from "zod";
 import type { CalendarWeek } from "../domain/calendarWeek";
 import type { Activity } from "../domain/week";
 
+export const readScopes = ["ACTIVITY", "WELLNESS", "CALENDAR", "SETTINGS"] as const;
+export type ReadScope = (typeof readScopes)[number];
 export interface ActivityAuth {
+  readonly reads?: ReadonlySet<ReadScope>;
+  readonly cacheHistory?: boolean;
   authorization(): string;
   logout(): void;
   readonly athleteId?: string;
@@ -35,6 +39,15 @@ export class Unavailable extends Error {
     super(reason);
   }
 }
+export function scopeFor(resource: string): ReadScope {
+  return resource === "/wellness"
+    ? "WELLNESS"
+    : resource === "/events"
+      ? "CALENDAR"
+      : resource === "" || resource === "/sport-settings" || resource === "/settings/desktop"
+        ? "SETTINGS"
+        : "ACTIVITY";
+}
 export async function request(
   auth: ActivityAuth,
   resource:
@@ -52,6 +65,8 @@ export async function request(
   signal: AbortSignal,
   activity?: string,
 ) {
+  const scope = scopeFor(resource);
+  if (auth.reads && !auth.reads.has(scope)) throw new Unavailable("forbidden");
   const individual = resource === "/detail" || resource === "/streams";
   if (individual && (!activity || !/^[\w-]+$/.test(activity))) throw new ReadFailure("malformed");
   const path = individual
@@ -72,7 +87,11 @@ export async function request(
     throw new ReadFailure(navigator.onLine ? "network" : "offline");
   });
   signal.throwIfAborted();
-  if (resource && resource !== "/activities" && [403, 404].includes(response.status))
+  if (
+    (resource || auth.athleteId) &&
+    resource !== "/activities" &&
+    [403, 404].includes(response.status)
+  )
     throw new Unavailable(response.status === 403 ? "forbidden" : "missing");
   if (response.status === 401 || response.status === 403) throw new AccessDenied();
   if (response.status === 429 || (response.status === 503 && response.headers.has("Retry-After")))
@@ -166,13 +185,24 @@ export const summarySchema = z.object({
 });
 export type Summary = z.infer<typeof summarySchema>;
 export type Range = Pick<CalendarWeek, "oldest" | "newest">;
+// The provider represents restricted activities with exactly {}.
+export function isPlaceholder(value: unknown) {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 0
+  );
+}
 export function normalizeRange(input: unknown, range: Range) {
   if (!Array.isArray(input)) throw new ReadFailure("malformed");
   const seen = new Map<string, Summary>();
-  let skipped = 0;
+  let skipped = 0,
+    hidden = 0;
   for (const raw of input) {
     const parsed = row.safeParse(raw);
     if (!parsed.success) {
+      if (isPlaceholder(raw)) hidden++;
       skipped++;
       continue;
     }
@@ -198,7 +228,7 @@ export function normalizeRange(input: unknown, range: Range) {
     if (old && JSON.stringify(old) !== JSON.stringify(item)) skipped++;
     else seen.set(id, item);
   }
-  return { rows: [...seen.values()], skipped };
+  return { rows: [...seen.values()], skipped, hidden };
 }
 export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
   return rows

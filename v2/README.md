@@ -1,6 +1,6 @@
 # TrainLog V2
 
-One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only weekly dashboard. [V1](../README.md) remains available separately during migration. API-key sessions support full-history synchronization. Calendar mutations remain disabled.
+One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only weekly dashboard. [V1](../README.md) remains available separately during migration. Both sign-in methods support full-history synchronization. Calendar mutations remain disabled.
 
 ## Build and run
 
@@ -26,7 +26,9 @@ On a local file or private loopback host, enter a personal key from [Developer S
 
 Reloading forgets the key by default. **Remember this device** saves the verified key and athlete ID in local storage after a successful read and enables an athlete-specific Dexie cache in IndexedDB. These records are unencrypted. Use a trusted browser only. Keys remembered before activity caching was added keep their original key-only consent. To opt in to caching, disconnect and reconnect with the checkbox selected. Storage support on local files depends on browser policy. If storage or requests are blocked, use the loopback host. **Disconnect** removes the V2 key and its activity cache on this origin. V1 settings stay separate.
 
-Public client `2747` is approved. On [GitHub Pages](https://vip32.github.io/TrainLog/), choose **Connect with Intervals.icu** for the weekly dashboard. OAuth uses S256 PKCE and requests only `ACTIVITY:READ`. Tokens stay in memory until reload or disconnect. Full history sync remains available through the local download. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/).
+On [GitHub Pages](https://vip32.github.io/TrainLog/), choose **Connect with Intervals.icu**. Client `2747` uses S256 PKCE. For full history, allow read access to activities, wellness, calendar and settings. Only `ACTIVITY:READ` is required. Declining optional access skips the corresponding requests. The [provider](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759?page=2) applies the latest permission choices across tokens for the same app and athlete, including other devices. Tokens stay in memory until reload or disconnect. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/).
+
+To keep a browser cache across reloads, select **Cache training data on this device** before signing in. The cache is unencrypted and other pages on the same origin (`vip32.github.io` on Pages) can access it. Use a trusted browser. After a reload, select the option again and sign in with the same account to reopen the cache. Disconnect from that session to delete the cache. Without this option, data lasts only in the current tab.
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
@@ -34,7 +36,7 @@ The dashboard loads the current Monday–Sunday week first and checks recent his
 
 ## History sync
 
-In the [local download](https://vip32.github.io/TrainLog/TrainLog.html) or a loopback build, connect with your API key. Open **History sync** and choose **Sync all**. With **Remember this device** enabled, the cache and checkpoint survive reloads. Otherwise they last only in this tab. The first historical import is opt-in. The weekly dashboard remains usable during sync.
+Sign in on the hosted app or connect with a personal key in the [local download](https://vip32.github.io/TrainLog/TrainLog.html). Open **History sync**, select a cache profile and choose **Sync all**. The first import is opt-in. The dashboard remains usable during sync. Use **Complete** for all available details and streams. Keep this tab open unless you opted into device caching.
 
 | Cache profile | Data requested |
 |---|---|
@@ -45,7 +47,7 @@ In the [local download](https://vip32.github.io/TrainLog/TrainLog.html) or a loo
 
 Every profile includes authorized wellness, calendar, season, sport, display settings and effort data. The local size estimate counts serialized training payloads and coverage records. It excludes browser overhead. Use **Go to week** to inspect past activities. Select an activity name to load details on demand. **Free space** clears details, streams and curves. **Disconnect** removes the local connection and cache.
 
-A sync checks the activity index from the profile start (1900 for all history) through today. It retrieves calendar years newest first, including previously cached years with no remaining activities. Each complete year, its coverage, dependent invalidations and the checkpoint commit together. Incomplete activity ranges stop the job. Missing or inaccessible optional resources are listed separately. Calendar events extend through the next two calendar years and season markers through 2100.
+A sync checks the activity index from the profile start (1900 for all history) through today. It retrieves calendar years newest first, including previously cached years with no remaining activities. Each complete year, its coverage, dependent invalidations and the checkpoint commit together. Restricted activities returned as empty placeholders are counted and skipped. Affected years retain unconfirmed records and stay marked incomplete. Other inconsistent activity ranges stop the job. Missing or inaccessible optional resources are listed separately. Calendar events extend through the next two calendar years and season markers through 2100.
 
 **Pause** remains in effect until **Resume**. Interrupted jobs recheck the index and restart if it changed. Remembered tabs use Web Locks where available to share one job. Leave a tab open to run it. After a successful import, the next day’s check reuses unchanged sensor data and verifies older years against the index, re-reading them at least every seven days while active. Use **Resync all** to force a fresh read of every selected resource after remote edits. Each browser rebuilds its own cache from the provider.
 

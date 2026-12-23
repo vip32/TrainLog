@@ -51,3 +51,14 @@ test("rate limits accept Retry-After seconds or dates and default to one minute"
   assert.equal(retryAt("Thu, 01 Jan 1970 00:01:00 GMT", 100), 60000);
   assert.equal(retryAt(null, 100), 60100);
 });
+test("restricted year refresh keeps unconfirmed records without claiming full coverage", async () => {
+  const cache = new ActivityCache();
+  await cache.replace(dec, { rows: [sample], checkedAt: 1 }, live);
+  await cache.replace(dec, { rows: [{ ...sample, id: "new" }], checkedAt: 2, partial: true }, live);
+  const saved = await cache.read(dec);
+  assert.equal(saved?.partial, true);
+  assert.deepEqual(saved?.rows.map((r) => r.id).sort(), ["new", "ride"]);
+  assert.equal((await cache.usage()).days, 0);
+  await cache.replace(dec, { rows: [sample], checkedAt: 3 }, live);
+  assert.deepEqual(await cache.read(dec), { rows: [sample], checkedAt: 3 });
+});

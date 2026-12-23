@@ -37,6 +37,7 @@ function invalidated(old: Day[], next: Map<string, Day>) {
 const daySchema = z
   .object({
     date: z.iso.date(),
+    partial: z.boolean().optional(),
     checkedAt: z.number().int().positive(),
     rows: z.array(summarySchema),
     ids: z.array(z.string()),
@@ -51,7 +52,18 @@ function withoutMoved(day: Day, ids: Set<string>): Day {
   const rows = day.rows.filter((row) => !ids.has(row.id));
   return { ...day, rows, ids: rows.map((row) => row.id) };
 }
-export type Batch = { rows: Summary[]; checkedAt: number };
+export type Batch = { rows: Summary[]; checkedAt: number; partial?: boolean };
+// An undated placeholder can belong to any day in a year. Retain prior records
+// that aren't in the visible index and never treat that year as verified.
+function retainUnconfirmed(old: Day[], next: Map<string, Day>, ids: Set<string>) {
+  for (const day of old) {
+    const value = next.get(day.date);
+    if (!value?.partial) continue;
+    const retained = withoutMoved(day, ids);
+    value.rows.push(...retained.rows);
+    value.ids.push(...retained.ids);
+  }
+}
 const DAY = 86400000;
 export function dates(range: Range) {
   const first = Date.parse(range.oldest),
@@ -65,7 +77,7 @@ export function dates(range: Range) {
 function bucket(range: Range, batch: Batch) {
   const days = new Map<string, Day>();
   for (const date of dates(range)) {
-    days.set(date, { date, checkedAt: batch.checkedAt, rows: [], ids: [] });
+    days.set(date, { date, checkedAt: batch.checkedAt, rows: [], ids: [], partial: batch.partial });
   }
   for (const row of batch.rows) {
     const value = days.get(row.date);
@@ -104,7 +116,7 @@ export class ActivityCache {
     else for (const entry of this.resources.values()) extra += entry.bytes;
     const bytes = extra + new TextEncoder().encode(JSON.stringify(valid)).byteLength;
     return {
-      days: valid.length,
+      days: valid.filter((day) => !day.partial).length,
       activities: valid.reduce((sum, day) => sum + day.rows.length, 0),
       bytes,
     };
@@ -133,6 +145,15 @@ export class ActivityCache {
   private get entries(): Table<Entry, string> {
     if (!this.db || !this.days) throw Error("Cache closed");
     return this.db.table("resources");
+  }
+  async restrict(excluded: Kind[], signal: AbortSignal) {
+    if (!this.persistent || !excluded.length) return;
+    try {
+      await this.entries.where("kind").anyOf(excluded).delete();
+    } catch {
+      signal.throwIfAborted();
+      this.fallback();
+    }
   }
   async keys() {
     return new Set(
@@ -256,14 +277,16 @@ export class ActivityCache {
       }
     }
     const rows: Summary[] = [];
-    let checkedAt = Infinity;
+    let checkedAt = Infinity,
+      partial = false;
     for (const date of keys) {
       const day = this.memory.get(date);
       if (!day) return;
+      if (day.partial) partial = true;
       rows.push(...day.rows);
       checkedAt = Math.min(checkedAt, day.checkedAt);
     }
-    return { rows, checkedAt };
+    return partial ? { rows, checkedAt, partial } : { rows, checkedAt };
   }
   async replace(range: Range, batch: Batch, signal: AbortSignal, progress?: Progress) {
     signal.throwIfAborted();
@@ -289,10 +312,9 @@ export class ActivityCache {
               if (!next.has(day.date)) next.set(day.date, withoutMoved(daySchema.parse(day), ids));
             }
             const old = await days.bulkGet([...next.keys()]);
-            const keys = invalidated(
-              old.filter((d): d is Day => !!d),
-              next,
-            );
+            const prior = old.filter((d): d is Day => !!d);
+            if (batch.partial) retainUnconfirmed(prior, next, ids);
+            const keys = invalidated(prior, next);
             if (keys.length) await this.entries.bulkDelete(keys);
             if (progress) await db.table("jobs").put(progress);
             await days.bulkPut([...next.values()]);
@@ -313,6 +335,7 @@ export class ActivityCache {
         (d) => next.has(d.date) || d.ids.some((id) => ids.has(id)),
       );
       for (const d of old) if (!next.has(d.date)) next.set(d.date, withoutMoved(d, ids));
+      if (batch.partial) retainUnconfirmed(old, next, ids);
       for (const key of invalidated(old, next)) this.resources.delete(key);
       if (progress) this.progress = progress;
     }

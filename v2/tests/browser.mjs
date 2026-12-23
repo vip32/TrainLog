@@ -56,7 +56,7 @@ async function oauth(browser) {
       const q = url.searchParams;
       assert.equal(q.get("redirect_uri"), callback);
       assert.equal(q.get("client_id"), "fixture-client");
-      assert.equal(q.get("scope"), "ACTIVITY:READ");
+      assert.equal(q.get("scope"), "ACTIVITY:READ,WELLNESS:READ,CALENDAR:READ,SETTINGS:READ");
       assert.equal(q.get("code_challenge_method"), "S256");
       challenge = q.get("code_challenge");
       assert.notEqual(q.get("state"), lastState);
