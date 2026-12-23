@@ -220,6 +220,24 @@ const route = {
   streams: "/streams",
 } as const;
 
+// Profile identity is only needed while the page is open. Never cache the full response.
+const athleteProfile = z.object({
+  id: z.string().min(1),
+  name: text,
+  city: text,
+  country: text,
+  timezone: text,
+  measurement_preference: text,
+  fahrenheit: flag,
+});
+export async function readProfile(auth: ActivityAuth, owner: string, signal: AbortSignal) {
+  const raw = await request(auth, "", {}, signal);
+  const profile = athleteProfile.safeParse(raw);
+  if (!profile.success) throw new ReadFailure("malformed");
+  if (profile.data.id !== owner) throw new AccessDenied();
+  return { value: profile.data };
+}
+
 export function excludedResources(auth: ActivityAuth) {
   const kinds = Object.keys(route) as Kind[];
   return kinds.filter((kind) => auth.reads && !auth.reads.has(scopeFor(route[kind])));

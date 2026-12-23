@@ -416,6 +416,26 @@ dialog {
 dialog.wide {
   width: min(94%, 820px);
 }
+dialog:has(.jump-date) {
+  width: min(92%, 340px);
+}
+.jump-date {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+.jump-date input {
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--field);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.jump-date .primary {
+  padding-inline: 18px;
+}
 dialog::backdrop {
   background: #020a1194;
   backdrop-filter: blur(4px);

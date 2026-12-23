@@ -29,8 +29,22 @@
 .settings-grid > div {
   min-width: 0;
 }
-.settings-grid input[type="number"] {
-  max-width: min(100%, 150px);
+.comparison-period {
+  grid-column: 1 / -1;
+}
+.comparison-period .switch {
+  width: fit-content;
+  max-width: 100%;
+}
+@media (max-width: 600px) {
+  .comparison-period .switch {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+  .comparison-period .switch button {
+    padding-inline: 3px;
+  }
 }
 .report-top select {
   max-width: min(100%, 270px);
@@ -296,13 +310,58 @@
 .dashboard > .report-top + section {
   margin-top: 20px;
 }
-.mobile-more {
-  display: none;
+.account-menu {
+  position: relative;
 }
-.extra-pages {
-  display: contents;
+.account-menu > button.plain {
+  border-radius: 50%;
+  width: 36px;
+  height: 36px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
-@media (max-width: 1110px) {
+.account-menu > button[aria-expanded="true"] {
+  outline: 2px solid var(--accent);
+}
+#account-links {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 20;
+  padding: 6px;
+  width: 184px;
+  background: var(--surface);
+  box-shadow: 0 10px 32px #0003;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+#account-links a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 9px;
+}
+#account-links a:is(:hover, [aria-current="page"]) {
+  background: var(--field);
+  color: var(--accent);
+}
+#account-links svg {
+  color: inherit;
+  width: 18px;
+}
+.account .season-select {
+  width: 82px;
+  text-overflow: ellipsis;
+}
+.account .season-select[data-native="true"] {
+  width: 156px;
+}
+@media (max-width: 1220px) {
   header nav {
     gap: 12px;
   }
@@ -313,7 +372,7 @@
     gap: 14px;
   }
 }
-@media (max-width: 940px) and (min-width: 761px) {
+@media (max-width: 960px) and (min-width: 761px) {
   header .wrap {
     flex-wrap: wrap;
     justify-content: space-between;
@@ -334,14 +393,40 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 520px) {
+  header .wrap:has(.season-select) {
+    display: grid;
+    grid-template-columns: 1fr auto auto auto;
+    padding-block: 9px;
+    gap: 6px;
+  }
+  .account {
+    display: contents;
+  }
+  .account > select:first-child,
+  .account > .scope {
+    grid-row: 2;
+    grid-column: 1;
+    display: block;
+  }
+  .account .season-select,
+  .account .season-select[data-native="true"] {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    width: 100%;
+    min-width: 0;
+  }
+  .account .scope {
+    align-self: center;
+  }
+}
 @media (max-width: 760px) {
   header nav {
     flex-wrap: nowrap;
     gap: 0;
     justify-content: space-evenly;
   }
-  header nav a,
-  header nav button.mobile-more {
+  header nav a {
     display: grid;
     align-content: center;
     font-size: 12px;
@@ -349,29 +434,6 @@
     text-align: center;
     justify-content: center;
     min-height: 40px;
-  }
-  header nav button.mobile-more {
-    border: none;
-    background: none;
-    color: var(--muted);
-  }
-  header nav:has(.extra-pages a[aria-current="page"]) .mobile-more {
-    color: var(--accent);
-  }
-  header nav .extra-pages {
-    display: none;
-    position: absolute;
-    bottom: 100%;
-    right: 8px;
-    background: var(--surface);
-    padding: 6px;
-    min-width: 155px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 6px 24px #0002;
-  }
-  header nav .extra-pages[data-open="true"] {
-    display: grid;
   }
   main.dashboard {
     padding-bottom: 100px;
@@ -430,4 +492,128 @@
 }
 .wide-report {
   grid-column: 1 / -1;
+}
+.sport-profile h3 {
+  margin-top: 20px;
+  font-size: 15px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.review-trends {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-block: 20px;
+}
+.dashboard .trend-card {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 17px;
+  padding: 18px;
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  text-align: left;
+  white-space: normal;
+}
+.dashboard .trend-card:hover {
+  border-color: var(--accent);
+  background: var(--field);
+}
+.trend-card > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.trend-card > span:first-child {
+  font-size: 14px;
+  font-weight: 650;
+}
+.trend-card > span:first-child svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.trend-card strong {
+  font-size: clamp(22px, 2vw, 30px);
+  letter-spacing: -0.04em;
+  line-height: 1.2;
+}
+.trend-card small {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--muted);
+}
+.spark {
+  display: block;
+  position: relative;
+  width: 38%;
+  height: 34px;
+  margin-right: 4px;
+}
+@media (max-width: 980px) {
+  .review-trends {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+@media (max-width: 520px) {
+  .dashboard .trend-card {
+    padding: 12px;
+    gap: 7px;
+  }
+  .trend-card > span:first-child {
+    font-size: 13px;
+  }
+  .trend-card small {
+    font-size: 12px;
+  }
+  .trend-card strong {
+    font-size: 19px;
+  }
+  .spark {
+    height: 24px;
+    width: 32%;
+  }
+}
+.trend-plot {
+  margin: 20px 4px 8px;
+  font-size: 13px;
+}
+.trend-plot .pair-lines {
+  height: 90px;
+  margin: 14px 0 8px;
+}
+.zone-reports .zones {
+  margin-top: 18px;
+}
+.zone-reports .zones div {
+  font-size: 13px;
+}
+.zone-reports .zones div > span:first-of-type {
+  border-radius: 8px;
+  background: var(--field);
+}
+.zone-reports .zones div[data-zone="Z2"] i {
+  background: var(--green);
+}
+.zone-reports .zones div[data-zone="Z3"] i {
+  background: var(--gold);
+}
+.zone-reports .zones div[data-zone="Z4"] i {
+  background: var(--orange);
+}
+.zone-reports .zones div:is([data-zone="Z5"], [data-zone="Z6"], [data-zone="Z7"]) i {
+  background: var(--red);
+}
+@media (min-width: 1120px) {
+  .zone-reports:has(> section:nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .account .season-select[data-native="true"] {
+    width: 204px;
+  }
 }

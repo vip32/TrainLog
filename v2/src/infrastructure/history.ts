@@ -18,6 +18,7 @@ import {
   type Kind,
   type Resource,
   readIndex,
+  readProfile,
   readResource,
 } from "./resources";
 
@@ -77,7 +78,8 @@ export function plan(policy: Policy, today: string, index: IndexRow[], cached?: 
     };
     const newest =
       kind === "events" ? `${last + 2}-12-31` : kind === "seasons" ? "2100-12-31" : today;
-    tasks.push({ kind, range: { ...range, newest }, label: labels[kind] });
+    const oldest = kind === "seasons" ? "1900-01-01" : range.oldest;
+    tasks.push({ kind, range: { oldest, newest }, label: labels[kind] });
   }
   for (const a of [...index].sort((a, b) => b.start_date_local.localeCompare(a.start_date_local))) {
     const day = a.start_date_local.slice(0, 10);
@@ -141,7 +143,7 @@ export function createHistory(
     for (const fn of listeners) fn();
   };
   cache.onPause = () => controller?.abort();
-  async function windowData<K extends "events" | "seasons" | "power" | "pace">(
+  async function windowData<K extends "events" | "seasons" | "power" | "pace" | "sports">(
     kind: K,
     range: Range,
     requestSignal: AbortSignal,
@@ -163,7 +165,9 @@ export function createHistory(
       if (!athlete) throw new ReadFailure("offline");
       return await execute(signal, async () => {
         const result = await readResource(auth, athlete, kind, range, signal);
-        await cache.save(signal, undefined, { ...result, key: kind + ":window" });
+        // Season markers and sport settings cover the same data as history sync.
+        const shared = kind === "seasons" || kind === "sports";
+        await cache.save(signal, undefined, shared ? result : { ...result, key: kind + ":window" });
         return { value: result.value as Resource<K> };
       });
     } catch (error) {
@@ -355,6 +359,16 @@ export function createHistory(
       return () => {
         listeners.delete(fn);
       };
+    },
+    async profile(requestSignal) {
+      const athlete = owner();
+      if (!athlete) throw new ReadFailure("offline");
+      const signal = AbortSignal.any([requestSignal, stop]);
+      return execute(signal, () => readProfile(auth, athlete, signal));
+    },
+    sports(signal, force) {
+      const { today } = calendarWeek();
+      return windowData("sports", { oldest: today, newest: today }, signal, force);
     },
     calendar: windowData,
     efforts: windowData,

@@ -1,21 +1,25 @@
+import { useState } from "react";
 import { references, sections } from "../application/week";
 import { type Dates, dateOf, earlier, later, planWeeks } from "../domain/calendar";
 import { fitnessDays, shiftDay } from "../domain/fitness";
-import { benchmark, bestEfforts, referenceRange, seasons } from "../domain/performance";
+import { benchmark, bestEfforts, groups, referenceRange, type Season } from "../domain/performance";
 import { trainingReport, zoneReport } from "../domain/training";
 import type { Activity } from "../domain/week";
-import { display, duration, Info } from "../ui/elements";
+import { dayText, display, duration, Icon, Info } from "../ui/elements";
+import { scale, Trace } from "../ui/Trace";
 import { ZoneStrip } from "./ActivityAnalysis";
 import { TargetProgress, useCalendar } from "./Planning";
 import { bounds, Comparison, fullDay, Notice, type PageProps, Switch, useRead } from "./reporting";
 
 const signed = (n: number | null, unit: string, digits = 1) =>
   n == null ? "—" : (n > 0 ? "+" : "") + display(n, unit, digits);
-export function Insights(props: PageProps) {
+export function Insights(props: PageProps & { native: Season[] }) {
   const { view, week, update } = props;
   const tab = view.section ?? "Review";
   const run = view.sport === "Running" || (!view.sport && view.enabled === "Running");
   const days = view.lookback ?? 42;
+  const wellness = useWellness(props, tab === "Review" || tab === "Recovery");
+  const endurance = useBenchmark(props, run, days, tab === "Review" || tab === "Endurance");
   return (
     <>
       <div className="review-tabs">
@@ -29,14 +33,17 @@ export function Insights(props: PageProps) {
       {props.partial && (
         <p role="status">Period coverage is incomplete. Comparisons may omit activities.</p>
       )}
+      {tab === "Review" && <Trends props={props} wellness={wellness} model={endurance} run={run} />}
       {tab === "Performance" ? (
         <Performance props={props} run={run} />
       ) : (
         <>
-          {(tab === "Review" || tab === "Recovery") && <Recovery props={props} />}
+          {(tab === "Review" || tab === "Recovery") && (
+            <Recovery props={props} wellness={wellness} />
+          )}
           {(tab === "Review" || tab === "Intensity") && <Intensity props={props} />}
           {(tab === "Review" || tab === "Endurance") && (
-            <Endurance props={props} run={run} days={days} />
+            <Endurance props={props} run={run} days={days} model={endurance} />
           )}
         </>
       )}
@@ -46,11 +53,176 @@ export function Insights(props: PageProps) {
     </>
   );
 }
-function Recovery({ props }: { props: PageProps }) {
-  const { week, session, activities } = props;
+function Trends({
+  props,
+  wellness,
+  model,
+  run,
+}: {
+  props: PageProps;
+  wellness: ReturnType<typeof useWellness>;
+  model: ReturnType<typeof useBenchmark>;
+  run: boolean;
+}) {
+  const { week, view, update, activities } = props;
+  const { data, output, history, start } = model;
+  const { readings } = wellness;
+  const last = readings.at(-1),
+    first = readings[0];
+  const delta = (a: number | null | undefined, b: number | null | undefined) =>
+    a == null || b == null ? "No comparison" : signed(b - a, "", 1) + " this period";
+  const report = trainingReport(activities, view.sport ?? "All", week.days.length);
+  const power = !run && view.sport === "Cycling" && report.power.measured > 0;
+  const easy = power ? report.power : report.heartRate;
+  const shares = groups(
+    { oldest: start, newest: shiftDay(week.oldest, -1) },
+    history.value ?? [],
+    view.period ?? "weekly",
+    view.first ?? 1,
+  )
+    .slice(-5)
+    .map((g) => {
+      const r = trainingReport(
+        g.items.map((a) => ({ ...a, day: 0 })),
+        view.sport ?? "All",
+        1,
+      );
+      return (power ? r.power : r.heartRate).easyPercent;
+    });
+  const efforts = data
+    ? [...data.matches.slice(0, 5).reverse(), data.current].map(data.output)
+    : [];
+  const card = (
+    title: string,
+    value: string,
+    caption: string,
+    values: (number | null)[],
+    color: string,
+    section: "Endurance" | "Intensity" | "Recovery",
+  ) => (
+    <button type="button" className="trend-card" onClick={() => update({ section })}>
+      <span>
+        {title}
+        <Icon name="next" />
+      </span>
+      <span>
+        <strong>{value}</strong>
+        {values.some((v) => v != null) && (
+          <span className="spark" aria-hidden="true">
+            <Trace
+              values={values}
+              color={color}
+              range={scale([values])}
+              markers={values.map((v, i) => v != null && i === values.length - 1)}
+            />
+          </span>
+        )}
+      </span>
+      <small>{caption}</small>
+    </button>
+  );
+  return (
+    <div className="review-trends">
+      {card(
+        "Fitness",
+        display(last?.fitness),
+        delta(first?.fitness, last?.fitness),
+        readings.map((d) => d.fitness),
+        "var(--blue)",
+        "Recovery",
+      )}
+      {card(
+        "Endurance",
+        data ? output(data.output(data.current)) : "—",
+        data?.change != null
+          ? signed(data.change, "%") + " at similar HR"
+          : data
+            ? "No comparable effort"
+            : "No qualifying effort",
+        efforts,
+        "var(--green)",
+        "Endurance",
+      )}
+      {card(
+        power ? "Z1–Z2 · Power" : "Z1–Z2 · HR",
+        display(easy.easyPercent, "%"),
+        easy.measured ? duration(easy.measured / 60) + " measured" : "No recorded zones",
+        [...shares, easy.easyPercent],
+        "var(--gold)",
+        "Intensity",
+      )}
+      {card(
+        "Fatigue",
+        display(last?.fatigue),
+        "All sports · Form " + display(last?.form),
+        readings.map((d) => d.fatigue),
+        "var(--purple)",
+        "Recovery",
+      )}
+    </div>
+  );
+}
+function TrendPlot({
+  label,
+  values,
+  dates,
+  format,
+  color,
+}: {
+  label: string;
+  values: (number | null)[];
+  dates: string[];
+  format: (value: number) => string;
+  color: string;
+}) {
+  const [picked, pick] = useState<number>();
+  const last = values.length - 1;
+  if (values.filter((v) => v != null).length < 2) return null;
+  const index = Math.min(picked ?? last, last);
+  const value = values[index];
+  const text = fullDay(dates[index] ?? "") + " · " + (value == null ? "—" : format(value));
+  return (
+    <div className="trend-plot">
+      <div className="between">
+        <b>{label}</b>
+        <span>{text}</span>
+      </div>
+      <div className="pair-lines">
+        <Trace
+          values={values}
+          range={scale([values])}
+          color={color}
+          markers={values.map((v, i) => v != null && (values.length <= 8 || i === index))}
+        />
+        <span className="cursor-line" style={{ left: (index * 100) / last + "%" }} />
+        <input
+          type="range"
+          min={0}
+          max={last}
+          value={index}
+          aria-label={"Inspect " + label.toLowerCase()}
+          aria-valuetext={text}
+          onChange={(e) => pick(e.target.valueAsNumber)}
+          onPointerMove={(e) => {
+            if (e.pointerType === "mouse") {
+              const box = e.currentTarget.getBoundingClientRect();
+              pick(Math.max(0, Math.round(((e.clientX - box.left) * last) / box.width)));
+            }
+          }}
+        />
+      </div>
+      <div className="between">
+        <small>{dayText(dates[0] ?? "")}</small>
+        <small>{dayText(dates[last] ?? "")}</small>
+      </div>
+    </div>
+  );
+}
+function useWellness(props: PageProps, enabled: boolean) {
+  const { week, session } = props;
   const end = earlier(week.newest, week.today);
   const start = shiftDay(week.oldest, -1);
-  const result = useRead(props, start + end, async (signal, force) => {
+  const result = useRead(props, enabled ? start + end : null, async (signal, force) => {
     const data = await session.history.wellness(start, end, signal, force);
     if (data.unavailable) throw Error("Unavailable");
     return { value: data.readings, stale: data.stale };
@@ -60,6 +232,18 @@ function Recovery({ props }: { props: PageProps }) {
     result.value ?? [],
     [],
   );
+
+  return { start, end, result, readings };
+}
+function Recovery({
+  props,
+  wellness,
+}: {
+  props: PageProps;
+  wellness: ReturnType<typeof useWellness>;
+}) {
+  const { week, activities } = props;
+  const { start, end, result, readings } = wellness;
   const first = readings[0],
     last = readings.at(-1);
   const report = trainingReport(activities, "All", week.days.length);
@@ -69,7 +253,7 @@ function Recovery({ props }: { props: PageProps }) {
       <section>
         <div className="between">
           <h2>
-            Fitness{" "}
+            Fitness & fatigue{" "}
             <Info title="Fitness change">
               Change in recorded fitness from the day before this period to the latest included
               date. All sports contribute.
@@ -78,9 +262,15 @@ function Recovery({ props }: { props: PageProps }) {
           <span className="pill">All sports</span>
         </div>
         <Notice source={result} name="wellness readings" />
-        <p className="figure">
-          {display(last?.fitness)} <small>CTL</small>
-        </p>
+        {readings.some((d) => d.fitness != null || d.fatigue != null) && (
+          <Comparison
+            labels={readings.map((d) => dayText(d.date))}
+            names={["Fitness", "Fatigue"]}
+            current={readings.map((d) => d.fitness)}
+            prior={readings.map((d) => d.fatigue)}
+            format={(v) => display(v)}
+          />
+        )}
         <p>
           {first?.fitness != null && last?.fitness != null
             ? signed(last.fitness - first.fitness, "") + " since " + fullDay(start)
@@ -112,8 +302,14 @@ function Recovery({ props }: { props: PageProps }) {
             : last.form < 0
               ? "Short-term load exceeds longer-term load."
               : "Short-term load is at or below longer-term load."}{" "}
-          These are observations only.
         </small>
+        <TrendPlot
+          label="Form"
+          values={readings.map((d) => d.form)}
+          dates={readings.map((d) => d.date)}
+          format={(v) => display(v, "", 1)}
+          color="var(--green)"
+        />
       </section>
       {props.view.section === "Recovery" && (
         <section className="wide-report">
@@ -197,7 +393,7 @@ function Intensity({ props }: { props: PageProps }) {
   return (
     <>
       <Notice name="zone targets" source={cal} />
-      <div className="report-grid">
+      <div className="report-grid zone-reports">
         {!props.view.section || props.view.section === "Review"
           ? cal.value && (
               <TargetProgress
@@ -268,7 +464,7 @@ function Intensity({ props }: { props: PageProps }) {
                         : "No period target"}
                   </small>
                 )}
-                <ZoneStrip report={data} />
+                <ZoneStrip report={data} expanded />
               </section>
             );
           })}
@@ -276,10 +472,11 @@ function Intensity({ props }: { props: PageProps }) {
     </>
   );
 }
-function Endurance({ props, run, days }: { props: PageProps; run: boolean; days: number }) {
+function useBenchmark(props: PageProps, run: boolean, days: number, enabled: boolean) {
   const { week, activities, session, view } = props;
+
   const start = shiftDay(week.oldest, -days);
-  const history = useRead(props, start + week.oldest, (signal, force) =>
+  const history = useRead(props, enabled ? start + week.oldest : null, (signal, force) =>
     session.history.records({ oldest: start, newest: shiftDay(week.oldest, -1) }, signal, force),
   );
   const data = benchmark([...(history.value ?? []), ...activities], week, days, run);
@@ -287,6 +484,22 @@ function Endurance({ props, run, days }: { props: PageProps; run: boolean; days:
     run
       ? display(n * (view.units === "mi" ? 0.621371 : 1), view.units === "mi" ? "mph" : "km/h", 1)
       : display(n, "W");
+  return { start, history, data, output };
+}
+function Endurance({
+  props,
+  run,
+  days,
+  model,
+}: {
+  props: PageProps;
+  run: boolean;
+  days: number;
+  model: ReturnType<typeof useBenchmark>;
+}) {
+  const { activities, view } = props;
+  const { data, output, history } = model;
+  const efforts = data ? [...data.matches.slice(0, 5).reverse(), data.current] : [];
   const rows = activities.filter((a) => !view.sport || a.sport === view.sport);
   return (
     <div className="report-grid">
@@ -321,14 +534,24 @@ function Endurance({ props, run, days }: { props: PageProps; run: boolean; days:
                   ? "No comparable activities in the previous " + days + " days."
                   : "Prior comparison unavailable."}
             </p>
-            {[data.current, ...data.matches.slice(0, 5)].map((a) => (
-              <div className="plan-row" key={a.id}>
-                <button className="text-button" type="button" onClick={() => props.open(a)}>
-                  {fullDay(dateOf(a))} · {a.name}
-                </button>
-                <b>{output(data.output(a))}</b>
-              </div>
-            ))}
+            <TrendPlot
+              label={run ? "Speed" : "Power"}
+              values={efforts.map(data.output)}
+              dates={efforts.map(dateOf)}
+              format={output}
+              color="var(--green)"
+            />
+            {efforts
+              .slice()
+              .reverse()
+              .map((a) => (
+                <div className="plan-row" key={a.id}>
+                  <button className="text-button" type="button" onClick={() => props.open(a)}>
+                    {fullDay(dateOf(a))} · {a.name}
+                  </button>
+                  <b>{output(data.output(a))}</b>
+                </div>
+              ))}
           </>
         ) : (
           <p>
@@ -364,20 +587,10 @@ function Endurance({ props, run, days }: { props: PageProps; run: boolean; days:
     </div>
   );
 }
-function Performance({ props, run }: { props: PageProps; run: boolean }) {
+function Performance({ props, run }: { props: PageProps & { native: Season[] }; run: boolean }) {
   const { view, week, session, update } = props;
   const days = view.lookback ?? 42;
-  const markers = useRead(props, "seasons", (signal, force) =>
-    session.history.calendar(
-      "seasons",
-      { oldest: "1900-01-01", newest: "2100-12-31" },
-      signal,
-      force,
-    ),
-  );
-  const native = seasons(markers.value ?? [], week.today).native.find(
-    (s) => s.oldest <= week.oldest,
-  );
+  const native = props.native.find((s) => s.oldest <= week.oldest);
   const choice = view.reference === "STD" && !native ? "Prior" : (view.reference ?? "Prior");
   const period =
     view.period === "monthly" ? "month" : view.period === "biweekly" ? "fortnight" : "week";

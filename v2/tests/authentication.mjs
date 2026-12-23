@@ -95,6 +95,10 @@ async function setup(browser, folder, base, profile) {
           json: { id: mock.owner, name: "Ignored profile data" },
         });
       }
+      if (url.pathname === "/api/v1/athlete/0/events" && url.searchParams.has("category")) {
+        assert.equal(req.method(), "GET");
+        return route.fulfill({ headers, json: mock.markers ?? [] });
+      }
       if (url.pathname === "/api/v1/athlete/0/activities") {
         assert.equal(req.method(), "GET");
         const auth =
@@ -278,7 +282,10 @@ async function keySignIn(browser, base, folder = "dist") {
   await click(page, "Previous week");
   await page.getByText(/No activities/).waitFor();
   assert.deepEqual(mock.reads.at(-1), ["2026-12-14", "2026-12-20T23:59:59"]);
-  await page.getByLabel("Jump to").fill("2026-12-03");
+  await click(page, "Jump to date");
+  const dateInput = page.getByLabel("Date", { exact: true });
+  await dateInput.fill("2026-12-03");
+  await click(page, "Go");
   await page.getByRole("heading", { name: "Training week" }).waitFor();
   await page.getByText("Week 49 · 2026").waitFor();
   await click(page, "This week");
@@ -336,6 +343,9 @@ async function dashboard(browser) {
   const { page, mock } = await setup(browser, enabled, hosted);
   mock.method = "oauth";
   mock.grant = allReads;
+  mock.markers = [
+    { id: 100, name: "Winter base", category: "SEASON_START", start_date_local: "2026-11-01" },
+  ];
   mock.range = (route, headers, ride) =>
     route.fulfill({
       headers,
@@ -379,7 +389,7 @@ async function dashboard(browser) {
     });
   const link = async (name) => {
     const a = page.getByRole("link", { name, exact: true });
-    if (!(await a.isVisible())) await click(page, "More");
+    if (!(await a.isVisible())) await click(page, "Account");
     await a.click();
   };
   const choose = (label, value) =>
@@ -417,6 +427,20 @@ async function dashboard(browser) {
   };
   await page.getByRole("img", { name: /Power · 8 intervals/ }).waitFor();
   await snap("desktop");
+  const season = page
+    .locator("header")
+    .getByRole("combobox", { name: "Calendar year or training season" });
+  assert.equal(await season.inputValue(), "2026");
+  await season.selectOption("2025");
+  await page.locator(".hero h1").filter({ hasText: "2025" }).waitFor();
+  await link("Activities");
+  assert.equal(await season.inputValue(), "2025");
+  await season.selectOption("s100");
+  await loaded(page);
+  await link("Overview");
+  assert.equal(await season.inputValue(), "s100");
+  await season.selectOption("2026");
+  await loaded(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await snap("phone");
   await click(page, "About Distance");
@@ -531,6 +555,18 @@ async function dashboard(browser) {
   await page.locator(".bars li").nth(13).waitFor();
   assert.deepEqual(await totals(), ["38.0 km", "1h 50m", "—", "77"]);
   assert.equal(await page.locator(".hero-controls select").count(), 0);
+  assert.equal(await page.locator(".hero-controls input").count(), 0);
+  await click(page, "Jump to date");
+  const jump = page.getByRole("dialog", { name: "Jump to date" });
+  await jump.waitFor();
+  const day = jump.getByLabel("Date", { exact: true });
+  assert.equal(await page.locator(":focus").getAttribute("name"), "date");
+  await day.fill("2026-12-30");
+  await click(page, "Go");
+  assert.ok(await jump.isVisible());
+  await page.keyboard.press("Escape");
+  await jump.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Jump to date");
   await link("Settings");
   await choose("Training period", "monthly");
   await link("Overview");
@@ -558,9 +594,6 @@ async function dashboard(browser) {
   assert.equal(await page.getByLabel("Sport").inputValue(), "All");
   await loaded(page);
   page.setDefaultTimeout(5000);
-  const markers = [
-    { id: 100, name: "Winter base", category: "SEASON_START", start_date_local: "2026-11-01" },
-  ];
   const events = [
     {
       id: 101,
@@ -585,7 +618,7 @@ async function dashboard(browser) {
     assert.equal(route.request().method(), "GET");
     return reply(
       route,
-      new URL(route.request().url()).searchParams.has("category") ? markers : events,
+      new URL(route.request().url()).searchParams.has("category") ? mock.markers : events,
     );
   });
   await page.context().route("**/athlete/0/activity-power-curves?**", (route) =>
@@ -637,8 +670,19 @@ async function dashboard(browser) {
   await choose("Theme", "Ocean");
   await choose("Appearance", "Dark");
   await choose("Sport", "Cycling");
-  await page.getByLabel("Comparison days").fill("35");
-  await page.getByLabel("Comparison days").press("Enter");
+  const periods = page.getByRole("group", { name: "Comparison period" });
+  assert.deepEqual(await periods.getByRole("button").allTextContents(), [
+    "7 days",
+    "30 days",
+    "42 days",
+    "90 days",
+    "180 days",
+    "365 days",
+  ]);
+  assert.equal(await periods.locator('[aria-pressed="true"]').innerText(), "42 days");
+  await click(page, "30 days");
+  await page.reload();
+  await periods.getByRole("button", { name: "30 days", pressed: true }).waitFor();
   await link("Season");
   await page
     .getByRole("option", { name: /Winter base/ })
@@ -647,7 +691,7 @@ async function dashboard(browser) {
   // The earlier monthly fixture has no reference ride. Finish the yearly
   // reconciliation before changing to a season inside its cached date range.
   await page.getByText("66.1 km", { exact: true }).first().waitFor();
-  await choose("Training season", "s100");
+  await choose("Calendar year or training season", "s100");
   await click(page, "Monthly");
   await page.getByRole("heading", { name: /Months/ }).waitFor();
   await page.getByText("66.1 km", { exact: true }).first().waitFor();
@@ -656,9 +700,16 @@ async function dashboard(browser) {
   await snap("season");
   await link("Insights");
   await page.getByText(/1 comparable/).waitFor();
+  await page.locator(".review-trends .spark").nth(3).waitFor();
+  await page.getByRole("slider", { name: "Inspect form" }).press("ArrowLeft");
+  await page.getByRole("slider", { name: "Inspect power" }).waitFor();
+  await page.locator(".zone-reports details[open]").first().waitFor();
   await snap("insights");
+  await page.getByRole("button", { name: /^Endurance .*similar HR/ }).click();
+  await page.getByRole("heading", { name: /Aerobic benchmark/ }).waitFor();
+  await click(page, "Review");
   await click(page, "Performance");
-  await page.getByRole("button", { name: "35 days" }).waitFor();
+  await page.getByRole("button", { name: "30 days" }).waitFor();
   await page.getByRole("button", { name: /755 W/ }).waitFor();
   await snap("performance");
   await click(page, "Last week");
@@ -680,11 +731,48 @@ async function dashboard(browser) {
   await click(page, "Close details");
   await page.setViewportSize({ width: 390, height: 844 });
   await snap("performance-mobile");
+  await click(page, "Review");
+  await page.getByText(/1 comparable/).waitFor();
+  await snap("insights-mobile");
+  await click(page, "Performance");
+  await click(page, "Account");
+  await page.getByRole("link", { name: "Profile" }).waitFor();
+  await snap("account");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Account");
+  await page.context().route("**/athlete/0", (route) =>
+    reply(route, {
+      id: "test",
+      name: "Test Rider",
+      city: "Utrecht",
+      country: "Netherlands",
+      timezone: "Europe/Amsterdam",
+      measurement_preference: "meters",
+      fahrenheit: false,
+      privateField: "private profile field",
+    }),
+  );
+  await page
+    .context()
+    .route("**/athlete/0/sport-settings**", (route) =>
+      reply(route, [{ id: 12, types: ["Ride", "VirtualRide"], ftp: 238, lthr: 162 }]),
+    );
+  await link("Profile");
+  await page.getByText("Test Rider").waitFor();
+  await page.getByText("238 W").waitFor();
+  assert.ok(!(await page.locator("body").innerText()).includes("private profile field"));
+  await snap("profile");
   await link("Planning");
   await page.getByText("Base", { exact: true }).waitFor();
   await snap("planning-mobile");
   await page.setViewportSize({ width: 1280, height: 940 });
   await snap("planning");
+  await click(page, "Jump to date");
+  await day.fill("2027-01-04");
+  await day.press("Enter");
+  await page.getByText("4 – 10 January 2027", { exact: true }).first().waitFor();
+  await click(page, "This week");
+  await page.getByText("Base", { exact: true }).waitFor();
   await click(page, "Preview a plan");
   await page.getByLabel("Minutes per week").fill("90");
   await page.getByText("Already planned").waitFor();

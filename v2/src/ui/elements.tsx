@@ -19,6 +19,8 @@ const icons = {
   moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z",
   sun: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",
   swap: "M3 8h17l-4-4M21 16H4l4 4",
+  current:
+    "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 1v4m0 14v4M1 12h4m14 0h4M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   calendar:
     "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18M7 14h1m4 0h1m4 0h.1M7 17h1m4 0h1",
   refresh: "M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 15 2M4 13a8 8 0 0 0 15 2",
@@ -74,6 +76,7 @@ export function Modal({
     const el = ref.current;
     const trigger = document.activeElement;
     el?.showModal();
+    el?.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => {
       el?.close();
       if (trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });

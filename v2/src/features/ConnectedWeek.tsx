@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection, Problem, Snapshot } from "../application/connection";
-import { appearances, themes, type View } from "../application/week";
+import { appearances, dayRanges, themes, type View } from "../application/week";
 import {
   calendarWeek,
   offsetFor,
@@ -10,13 +10,14 @@ import {
 } from "../domain/calendarWeek";
 import { trainingReport } from "../domain/training";
 import type { Activity } from "../domain/week";
-import { Icon, Info } from "../ui/elements";
+import { Icon, Info, Modal } from "../ui/elements";
 import { ZoneStrip } from "./ActivityAnalysis";
 import { Fitness } from "./Fitness";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
 import { Insights } from "./Insights";
 import { Planning } from "./Planning";
-import { Season } from "./Season";
+import { Profile } from "./Profile";
+import { Season, SeasonSelect, useSeasonMenu } from "./Season";
 import { Header, TrainingWeek } from "./TrainingWeek";
 
 function problemText(error: Problem) {
@@ -36,17 +37,47 @@ function problemText(error: Problem) {
   }
 }
 
+function DayRange({
+  label,
+  value,
+  choose,
+}: {
+  label: string;
+  value: number;
+  choose: (days: number) => void;
+}) {
+  return (
+    <fieldset className="switch" aria-label={label}>
+      {dayRanges.map((n) => (
+        <button key={n} type="button" aria-pressed={value === n} onClick={() => choose(n)}>
+          {n} days
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
 export function ConnectedWeek({
   session,
   onExit,
   page,
   navigation,
+  accountMenu,
   view,
   update,
 }: {
   session: Connection;
-  page: "Overview" | "Activities" | "Settings" | "Fitness" | "Season" | "Insights" | "Planning";
+  page:
+    | "Overview"
+    | "Activities"
+    | "Settings"
+    | "Fitness"
+    | "Season"
+    | "Insights"
+    | "Planning"
+    | "Profile";
   navigation: ReactNode;
+  accountMenu: ReactNode;
   view: View;
   update: (patch: View) => void;
   onExit: (expired: boolean, clearFailed: boolean) => void;
@@ -54,6 +85,7 @@ export function ConnectedWeek({
   const { period: mode = "weekly", first = 1, sport = "All", date } = view;
   const unit = mode === "monthly" ? "month" : mode === "biweekly" ? "fortnight" : "week";
   const [clock, setClock] = useState(() => new Date());
+  const accountPage = page === "Settings" || page === "Profile";
   const planning = page === "Planning";
   const selectedDate = planning ? (view.planDate ?? date) : date;
   const offset = selectedDate ? offsetFor(mode, first, selectedDate, clock) : 0;
@@ -81,6 +113,7 @@ export function ConnectedWeek({
   const minutes = view.refresh ?? 5;
   const [leaving, setLeaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const [usage, setUsage] = useState("");
   const [detail, setDetail] = useState<string | Activity>("");
   const rangeKey = `${week.oldest}/${week.newest}`;
@@ -232,12 +265,6 @@ export function ConnectedWeek({
     };
   }, [week, rangeKey, fitness, offset, session, exit, leaving, minutes, refreshId]);
 
-  if (leaving)
-    return (
-      <main className="wrap">
-        <p role="status">Disconnecting…</p>
-      </main>
-    );
   const pageProps = {
     session,
     week,
@@ -250,6 +277,13 @@ export function ConnectedWeek({
     open: setDetail,
     partial: !!active?.skipped || !!active?.warning || !!problem,
   };
+  const menu = useSeasonMenu(pageProps, (fitness ? through : selectedDate) ?? week.today);
+  if (leaving)
+    return (
+      <main className="wrap">
+        <p role="status">Disconnecting…</p>
+      </main>
+    );
   const refreshChoice = (
     <label>
       Auto-refresh{" "}
@@ -297,6 +331,19 @@ export function ConnectedWeek({
               {view.enabled !== "Cycling" && <option>Running</option>}
             </select>
           )}
+          <SeasonSelect
+            menu={menu}
+            choose={({ key, newest }) => {
+              const anchor = newest === week.today ? undefined : newest;
+              update({
+                season: key,
+                peer: undefined,
+                date: anchor,
+                planDate: undefined,
+                through: anchor,
+              });
+            }}
+          />
           <button
             className="plain"
             type="button"
@@ -315,6 +362,7 @@ export function ConnectedWeek({
           >
             <Icon name="refresh" />
           </button>
+          {accountMenu}
         </div>
       </Header>
       <main className="wrap dashboard">
@@ -324,12 +372,12 @@ export function ConnectedWeek({
               ? "All sports · Daily wellness"
               : page === "Overview"
                 ? periodCaption(mode, week.oldest, first)
-                : page === "Settings" || page === "Season"
+                : accountPage || page === "Season"
                   ? "TrainLog"
                   : week.label}
           </p>
           <h1 aria-label={page === "Overview" ? `Training ${unit}` : page}>{heading}</h1>
-          {page === "Season" || page === "Settings" ? null : fitness ? (
+          {page === "Season" || accountPage ? null : fitness ? (
             <div className="hero-controls">
               <label className="through">
                 Through{" "}
@@ -379,45 +427,56 @@ export function ConnectedWeek({
                 onClick={() => select(0)}
                 disabled={offset === 0}
               >
+                <Icon name="current" />
+              </button>
+              <button
+                type="button"
+                title="Jump to date"
+                aria-label="Jump to date"
+                aria-haspopup="dialog"
+                onClick={() => setJumpOpen(true)}
+              >
                 <Icon name="calendar" />
               </button>
-              <label className="through">
-                Jump to
-                <input
-                  type="date"
-                  min="1900-01-01"
-                  max={planning ? "2099-12-31" : week.today}
-                  value={selectedDate ?? week.today}
-                  onChange={(e) => {
-                    if (e.target.value && e.target.validity.valid)
-                      update(
-                        planning
-                          ? { planDate: e.target.value }
-                          : { date: e.target.value === week.today ? undefined : e.target.value },
-                      );
-                  }}
-                />
-              </label>
             </div>
           )}
         </section>
+        {jumpOpen && (
+          <Modal title="Jump to date" close={() => setJumpOpen(false)}>
+            <form
+              className="jump-date"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const day = String(new FormData(event.currentTarget).get("date"));
+                update(
+                  planning ? { planDate: day } : { date: day === week.today ? undefined : day },
+                );
+                setJumpOpen(false);
+              }}
+            >
+              <input
+                data-initial-focus
+                type="date"
+                aria-label="Date"
+                name="date"
+                min="1900-01-01"
+                max={planning ? "2099-12-31" : week.today}
+                defaultValue={selectedDate ?? week.today}
+                required
+              />
+              <button className="primary" type="submit">
+                Go
+              </button>
+            </form>
+          </Modal>
+        )}
         {fitness && (
           <div className="between fitness-range">
             <b>{week.label}</b>
-            <fieldset className="switch" aria-label="Fitness range">
-              {[7, 30, 42, 90, 180, 365].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  aria-pressed={span === n}
-                  onClick={() => update({ span: n })}
-                >
-                  {n} days
-                </button>
-              ))}
-            </fieldset>
+            <DayRange label="Fitness range" value={span} choose={(span) => update({ span })} />
           </div>
         )}
+        {page === "Profile" && <Profile {...pageProps} />}
         {page === "Settings" && (
           <section className="preferences">
             <h2>Display and calendar</h2>
@@ -455,32 +514,6 @@ export function ConnectedWeek({
                   <option>Running</option>
                 </select>
               </label>
-              <div>
-                <div className="label">
-                  Comparison period{" "}
-                  <Info title="Comparison period">
-                    Choose 7 to 365 days for the aerobic benchmark and prior best efforts. The
-                    default is 42 days. This doesn’t change your fitness model.
-                  </Info>
-                </div>
-                <input
-                  key={view.lookback ?? 42}
-                  aria-label="Comparison days"
-                  type="number"
-                  min={7}
-                  max={365}
-                  defaultValue={view.lookback ?? 42}
-                  onBlur={(e) => {
-                    if (e.target.value && e.target.validity.valid)
-                      update({ lookback: e.target.valueAsNumber });
-                    else e.target.value = String(view.lookback ?? 42);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") e.currentTarget.blur();
-                  }}
-                />{" "}
-                days
-              </div>
               <label>
                 Elevation
                 <select
@@ -551,6 +584,20 @@ export function ConnectedWeek({
                   ))}
                 </select>
               </label>
+              <div className="comparison-period">
+                <div className="label">
+                  Comparison period{" "}
+                  <Info title="Comparison period">
+                    Choose how far back to look for comparable aerobic efforts and prior best
+                    efforts. The default is 42 days. This doesn’t change your fitness model.
+                  </Info>
+                </div>
+                <DayRange
+                  label="Comparison period"
+                  value={view.lookback ?? 42}
+                  choose={(lookback) => update({ lookback })}
+                />
+              </div>
             </div>
           </section>
         )}
@@ -564,7 +611,7 @@ export function ConnectedWeek({
             {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
           </p>
         )}
-        {active && report && page !== "Settings" && (
+        {active && report && !accountPage && (
           <>
             {active.skipped > 0 && (
               <p role="status">
@@ -580,9 +627,9 @@ export function ConnectedWeek({
               </p>
             )}
             {page === "Season" ? (
-              <Season {...pageProps} />
+              <Season {...pageProps} menu={menu} />
             ) : page === "Insights" ? (
-              <Insights {...pageProps} />
+              <Insights {...pageProps} native={menu.native} />
             ) : planning ? (
               <Planning {...pageProps} />
             ) : fitness ? (

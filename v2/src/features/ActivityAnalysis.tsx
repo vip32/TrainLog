@@ -7,16 +7,22 @@ import { display, distance, duration, elevation, Info } from "../ui/elements";
 import { scale, Trace } from "../ui/Trace";
 import { ProfileChart } from "./ProfileChart";
 
-export function ZoneStrip({ report }: { report: ReturnType<typeof zoneReport> }) {
+export function ZoneStrip({
+  report,
+  expanded,
+}: {
+  report: ReturnType<typeof zoneReport>;
+  expanded?: boolean;
+}) {
   if (!report.measured) return null;
   return (
-    <details className="zones">
+    <details className="zones" open={expanded}>
       <summary>Time in zones</summary>
       {report.bins
         .map((seconds, i) => ({ seconds, label: `Z${i + 1}` }))
         .filter((b) => b.seconds > 0)
         .map((b) => (
-          <div key={b.label}>
+          <div key={b.label} data-zone={b.label}>
             <b>{b.label}</b>
             <span>
               <i style={{ width: `${(b.seconds / report.measured) * 100}%` }} />

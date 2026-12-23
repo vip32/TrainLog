@@ -31,8 +31,8 @@ function cumulative(rows: Group[], k: Metric, n: number) {
     return sum;
   });
 }
-export function Season(props: PageProps) {
-  const { view, week, session, update } = props;
+export function useSeasonMenu(props: PageProps, day: string) {
+  const { session, week, view } = props;
   const markers = useRead(props, "seasons", (signal, force) =>
     session.history.calendar(
       "seasons",
@@ -42,48 +42,81 @@ export function Season(props: PageProps) {
     ),
   );
   const { native, years, conflict } = seasons(markers.value ?? [], week.today);
-  const options = [...native, ...years];
-  const active = options.find((s) => s.key === view.season) ?? years[0];
+  const requested = view.season;
+  const active =
+    native.find((s) => s.key === requested && day >= s.oldest && day <= s.newest) ??
+    years.find((s) => s.key === day.slice(0, 4)) ??
+    years[0];
+  return { markers, native, years, conflict, active };
+}
+
+type Menu = ReturnType<typeof useSeasonMenu>;
+
+export function SeasonSelect({
+  menu,
+  compare,
+  choose,
+}: {
+  menu: Menu;
+  compare?: Span;
+  choose: (value: Span) => void;
+}) {
+  const { native, years, active } = menu;
+  const selected = compare ?? active;
+  if (!selected) return null;
+  const groups = [
+    ["Calendar years", years],
+    ["Training seasons", native],
+  ] as const;
+  const title = selected.name + (selected.key.startsWith("s") ? " · " + selected.oldest : "");
+  return (
+    <select
+      className={compare ? undefined : "season-select"}
+      data-native={selected.key.startsWith("s")}
+      title={title}
+      aria-label={compare ? "Compare season" : "Calendar year or training season"}
+      value={selected.key}
+      onChange={(e) => {
+        const next = [...years, ...native].find((s) => s.key === e.target.value);
+        if (next) choose(next);
+      }}
+    >
+      {groups.map(([label, list]) => {
+        const options = compare ? list.filter((s) => s.key !== active?.key) : list;
+        return (
+          options.length > 0 && (
+            <optgroup key={label} label={label}>
+              {options.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {compare ? "vs " : ""}
+                  {s.name}
+                  {s.key.startsWith("s") ? " · " + s.oldest : ""}
+                </option>
+              ))}
+            </optgroup>
+          )
+        );
+      })}
+    </select>
+  );
+}
+
+export function Season({ menu, ...props }: PageProps & { menu: Menu }) {
+  const { view, update } = props;
+  const { markers, native, years, conflict, active } = menu;
   if (!active) return null;
+  const options = [...native, ...years];
   const family = active.key.startsWith("s") ? native : years;
   const other =
     options.find((s) => s.key === view.peer && s.key !== active.key) ??
     family[family.indexOf(active) + 1] ??
     years.find((s) => s.newest < active.oldest) ??
     years.find((s) => s.key !== active.key);
-  const choices = (selected: Span, peer = false) => (
-    <select
-      aria-label={peer ? "Compare season" : "Training season"}
-      value={selected.key}
-      onChange={(e) =>
-        update(peer ? { peer: e.target.value } : { season: e.target.value, peer: undefined })
-      }
-    >
-      {[
-        [native, "Training seasons"],
-        [years, "Calendar years"],
-      ].map(([list, label]) =>
-        Array.isArray(list) && list.length ? (
-          <optgroup key={String(label)} label={String(label)}>
-            {list
-              .filter((s) => !peer || s.key !== active.key)
-              .map((s) => (
-                <option key={s.key} value={s.key}>
-                  {peer ? "vs " : ""}
-                  {s.name}
-                  {s.key.startsWith("s") ? " · " + s.oldest : ""}
-                </option>
-              ))}
-          </optgroup>
-        ) : null,
-      )}
-    </select>
-  );
   return (
     <>
       <div className="between report-top">
         <strong>{bounds(active.oldest, active.newest)}</strong>
-        {choices(active)}
+        <span>{active.name}</span>
       </div>
       {markers.failed || conflict ? (
         <p role="status">
@@ -99,7 +132,9 @@ export function Season(props: PageProps) {
           props={props}
           active={active}
           peer={other}
-          choices={choices(other, true)}
+          choices={
+            <SeasonSelect menu={menu} compare={other} choose={(s) => update({ peer: s.key })} />
+          }
         />
       )}
     </>

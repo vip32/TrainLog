@@ -65,7 +65,25 @@ export type Wellness = {
   unavailable?: boolean;
 };
 export type Data<T> = { value: T; stale?: boolean; partial?: boolean };
+export type AthleteProfile = {
+  id: string;
+  name?: string | null;
+  city?: string | null;
+  country?: string | null;
+  timezone?: string | null;
+  measurement_preference?: string | null;
+  fahrenheit?: boolean | null;
+};
+export type SportProfile = {
+  types: string[];
+  ftp?: number | null;
+  indoor_ftp?: number | null;
+  lthr?: number | null;
+  max_hr?: number | null;
+};
 export interface History {
+  profile(signal: AbortSignal): Promise<Data<AthleteProfile>>;
+  sports(signal: AbortSignal, force: boolean): Promise<Data<SportProfile[]>>;
   records(range: Dates, signal: AbortSignal, force: boolean): Promise<Data<Activity[]>>;
   calendar(
     kind: "events" | "seasons",

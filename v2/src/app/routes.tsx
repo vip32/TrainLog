@@ -8,19 +8,27 @@ import {
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../application/connection";
-import { appearances, metrics, references, sections, themes, type View } from "../application/week";
+import {
+  appearances,
+  dayRanges,
+  metrics,
+  references,
+  sections,
+  themes,
+  type View,
+} from "../application/week";
 import { calendarWeek } from "../domain/calendarWeek";
 import { ConnectedWeek } from "../features/ConnectedWeek";
+import { Icon } from "../ui/elements";
 
 type Props = { session: Connection; onExit: (expired: boolean, failed: boolean) => void };
 function validateSearch(input: Record<string, unknown>): View {
   const { sport, period, first, date } = input;
   const result: View = {};
   if (input.units === "mi") result.units = "mi";
-  if (typeof input.span === "number" && [7, 30, 42, 90, 180, 365].includes(input.span))
-    result.span = input.span;
+  if (typeof input.span === "number" && dayRanges.includes(input.span)) result.span = input.span;
   const through = input.through;
   if (
     typeof through === "string" &&
@@ -52,12 +60,7 @@ function validateSearch(input: Record<string, unknown>): View {
   if (input.fahrenheit === true) result.fahrenheit = true;
   if (typeof input.refresh === "number" && [0, 1, 5, 10].includes(input.refresh))
     result.refresh = input.refresh;
-  if (
-    typeof input.lookback === "number" &&
-    Number.isInteger(input.lookback) &&
-    input.lookback >= 7 &&
-    input.lookback <= 365
-  )
+  if (typeof input.lookback === "number" && dayRanges.includes(input.lookback))
     result.lookback = input.lookback;
   for (const field of ["season", "peer"] as const) {
     const key = input[field];
@@ -89,6 +92,7 @@ const fitness = createRoute({ getParentRoute: () => root, path: "/fitness" });
 const settings = createRoute({ getParentRoute: () => root, path: "/settings" });
 const season = createRoute({ getParentRoute: () => root, path: "/season" });
 const insights = createRoute({ getParentRoute: () => root, path: "/insights" });
+const profile = createRoute({ getParentRoute: () => root, path: "/profile" });
 const planning = createRoute({ getParentRoute: () => root, path: "/planning" });
 const pages = {
   "/": "Overview",
@@ -96,6 +100,7 @@ const pages = {
   "/activities": "Activities",
   "/fitness": "Fitness",
   "/insights": "Insights",
+  "/profile": "Profile",
   "/planning": "Planning",
   "/settings": "Settings",
 } as const;
@@ -106,16 +111,40 @@ function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const to = Object.hasOwn(pages, path) ? (path as keyof typeof pages) : "/";
   const page = pages[to];
-  const [more, setMore] = useState(false);
-  const routes = Object.keys(pages) as (keyof typeof pages)[];
+  const [open, setOpen] = useState(false);
+  const account = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    function dismiss(event: Event) {
+      if (event.target instanceof Node && !account.current?.contains(event.target)) setOpen(false);
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        toggle.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
   const link = (route: keyof typeof pages) => (
     <Link
       key={route}
       to={route}
-      onClick={() => setMore(false)}
+      onClick={() => setOpen(false)}
       activeOptions={{ exact: true }}
       search={view}
     >
+      {route === "/profile" && <Icon name="person" />}
+      {route === "/planning" && <Icon name="calendar" />}
+      {route === "/settings" && <Icon name="settings" />}
       {pages[route]}
     </Link>
   );
@@ -129,20 +158,33 @@ function Shell() {
       update={update}
       navigation={
         <nav aria-label="Main">
-          {routes.slice(0, 4).map(link)}
-          <button
-            type="button"
-            className="mobile-more"
-            aria-expanded={more}
-            aria-controls="extra-pages"
-            onClick={() => setMore(!more)}
-          >
-            More
-          </button>
-          <div className="extra-pages" id="extra-pages" data-open={more}>
-            {routes.slice(4).map(link)}
-          </div>
+          {link("/")}
+          {link("/season")}
+          {link("/activities")}
+          {link("/fitness")}
+          {link("/insights")}
         </nav>
+      }
+      accountMenu={
+        <div className="account-menu" ref={account}>
+          <button
+            ref={toggle}
+            type="button"
+            className="plain"
+            aria-label="Account"
+            title="Account"
+            aria-expanded={open}
+            aria-controls="account-links"
+            onClick={() => setOpen(!open)}
+          >
+            <Icon name="person" />
+          </button>
+          <div id="account-links" hidden={!open}>
+            {link("/profile")}
+            {link("/planning")}
+            {link("/settings")}
+          </div>
+        </div>
       }
     />
   );
@@ -153,6 +195,7 @@ const routeTree = root.addChildren([
   activities,
   fitness,
   insights,
+  profile,
   planning,
   settings,
 ]);
