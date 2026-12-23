@@ -1,14 +1,176 @@
-import type { Connection } from "../application/connection";
-import { AccessDenied, type ActivityAuth, fetchWeek } from "./activities";
+import type { Connection, Snapshot } from "../application/connection";
+import type { CalendarWeek } from "../domain/calendarWeek";
+import {
+  AccessDenied,
+  type ActivityAuth,
+  fetchRange,
+  identity,
+  type Range,
+  ReadFailure,
+  toWeek,
+} from "./activities";
+import { ActivityCache, type Batch } from "./activityCache";
 
-export function connection(
-  auth: ActivityAuth,
-  verified: () => string | undefined = () => undefined,
-): Connection {
+const MINUTE = 60000;
+type State = {
+  cache: ActivityCache;
+  owner?: string;
+  stop: AbortController;
+  warning?: string;
+  retry: number;
+  failures: number;
+};
+
+function fresh(): State {
+  return { cache: new ActivityCache(), stop: new AbortController(), retry: 0, failures: 0 };
+}
+
+function report(state: State, data: Batch, week: CalendarWeek, skipped = 0): Snapshot {
   return {
-    load: (week, signal) => fetchWeek(auth, week, signal),
-    verified,
-    disconnect: () => auth.logout(),
-    denied: (error) => error instanceof AccessDenied,
+    activities: toWeek(data.rows, week),
+    skipped,
+    checkedAt: data.checkedAt,
+    persistent: state.cache.persistent,
+    warning: state.warning || state.cache.warning,
+  };
+}
+
+async function synchronized<T>(state: State, signal: AbortSignal, task: () => Promise<T>) {
+  signal.throwIfAborted();
+  if (!state.cache.persistent || !navigator.locks) return task();
+  return navigator.locks.request(`trainlog:activities:${state.owner}`, { signal }, task);
+}
+
+export function connection(auth: ActivityAuth): Connection {
+  let current = fresh();
+  function retire() {
+    const state = current;
+    state.stop.abort();
+    current = fresh();
+    return state;
+  }
+  async function attempt<T>(state: State, signal: AbortSignal, fn: () => Promise<T>) {
+    signal.throwIfAborted();
+    if (state.retry > Date.now()) throw new ReadFailure("rate", state.retry);
+    try {
+      const data = await fn();
+      signal.throwIfAborted();
+      state.failures = 0;
+      return data;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ReadFailure && error.kind === "rate") state.retry = error.retryAt;
+      if (error instanceof ReadFailure && error.kind === "server") {
+        state.failures++;
+        throw new ReadFailure(
+          "server",
+          Date.now() + Math.min(300000, 5000 * 2 ** Math.min(6, state.failures - 1)),
+        );
+      }
+      throw error;
+    }
+  }
+  return {
+    usage: () => current.cache.usage(),
+    subscribe(week, signal, notify) {
+      const state = current;
+      state.cache.onCommit = async () => {
+        if (!state.owner || signal.aborted) return;
+        const saved = await state.cache.read(week);
+        if (saved && !signal.aborted && current === state) notify(report(state, saved, week));
+      };
+      signal.addEventListener(
+        "abort",
+        () => {
+          state.cache.onCommit = undefined;
+        },
+        { once: true },
+      );
+    },
+    async load(week, requestSignal, cached, force) {
+      const state = current;
+      const signal = AbortSignal.any([state.stop.signal, requestSignal]);
+      const cache = state.cache;
+      if (auth.savedOwner) cache.open(auth.savedOwner);
+      if (!state.owner) {
+        try {
+          const id = await attempt(state, signal, () => identity(auth, signal));
+          signal.throwIfAborted();
+          if (auth.savedOwner && id !== auth.savedOwner) throw new AccessDenied();
+          state.owner = id;
+        } catch (error) {
+          if (
+            auth.savedOwner &&
+            error instanceof ReadFailure &&
+            ["offline", "network", "server", "rate"].includes(error.kind)
+          ) {
+            const saved = await cache.read(week);
+            signal.throwIfAborted();
+            if (saved) cached(report(state, saved, week));
+          }
+          throw error;
+        }
+      }
+      const owner = state.owner;
+      const previous = await cache.read(week);
+      signal.throwIfAborted();
+      if (previous) cached(report(state, previous, week));
+      return synchronized(state, signal, async () => {
+        const saved = cache.persistent ? await cache.read(week) : previous;
+        signal.throwIfAborted();
+        if (
+          saved &&
+          (!force || saved.checkedAt !== previous?.checkedAt) &&
+          Date.now() - saved.checkedAt < MINUTE
+        )
+          return report(state, saved, week);
+        const result = await attempt(state, signal, () => fetchRange(auth, week, signal));
+        signal.throwIfAborted();
+        const batch = { rows: result.rows, checkedAt: Date.now() };
+        // A placeholder, truncated row or conflicting duplicate cannot prove absence.
+        if (result.skipped) {
+          if (saved) throw new ReadFailure("partial");
+          return report(state, batch, week, result.skipped);
+        }
+        state.warning ??= auth.remember?.(owner);
+        if (auth.savedOwner) cache.open(auth.savedOwner);
+        await cache.replace(week, batch, signal);
+        return report(state, batch, week);
+      });
+    },
+    async warm(week, requestSignal) {
+      const state = current;
+      if (!state.owner) return;
+      const signal = AbortSignal.any([state.stop.signal, requestSignal]);
+      // Fill the last 90 calendar days without requesting the visible week twice.
+      const before = (day: string, count: number) =>
+        new Date(Date.parse(day) - count * 86400000).toISOString().slice(0, 10);
+      const range: Range = { oldest: before(week.today, 89), newest: before(week.oldest, 1) };
+      await synchronized(state, signal, async () => {
+        const saved = await state.cache.read(range);
+        if (saved && Date.now() - saved.checkedAt < 60 * MINUTE) return;
+        const result = await attempt(state, signal, () => fetchRange(auth, range, signal));
+        if (result.skipped) throw new ReadFailure("partial");
+        await state.cache.replace(range, { rows: result.rows, checkedAt: Date.now() }, signal);
+        state.cache.onCommit?.();
+      });
+    },
+    classify(error) {
+      if (error instanceof AccessDenied) return { kind: "denied", retryAt: 0 };
+      if (error instanceof ReadFailure) return { kind: error.kind, retryAt: error.retryAt };
+      return { kind: "network", retryAt: 0 };
+    },
+    async disconnect() {
+      const state = retire();
+      if (auth.savedOwner) state.cache.open(auth.savedOwner);
+      try {
+        auth.logout();
+      } finally {
+        await state.cache.clear();
+      }
+    },
+    release() {
+      retire().cache.close();
+    },
   };
 }

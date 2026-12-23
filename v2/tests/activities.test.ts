@@ -38,7 +38,7 @@ test("weekly read deduplicates IDs, filters dates and flags incomplete records",
     ],
     week,
   );
-  assert.equal(data.skipped, 1);
+  assert.equal(data.skipped, 2);
   assert.deepEqual(
     data.activities.map((a) => [a.sport, a.day, a.load]),
     [

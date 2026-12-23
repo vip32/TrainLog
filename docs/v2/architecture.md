@@ -41,7 +41,7 @@ The local key form is for the owner's own data. Restrict key entry, restoration 
 
 The browser calls the same HTTPS REST endpoints with either method. The infrastructure layer supplies Basic authentication for the personal key or a bearer token for OAuth. Features receive a connection that can load a week and disconnect. They never receive authorization headers. Effective access intersects provider permissions, implemented operations and athlete choices. A personal key may grant broader access than the app uses. The current connected view only reads activities. All future writes must follow the same validation, preview, approval and read-back rules.
 
-Credentials are temporary by default. TrainLog can save a verified key in unencrypted local storage with explicit device consent. Never import V1 keys, sync credentials between devices or embed them in a build. OAuth tokens remain in memory during the initial rollout. Sign in separately on each device. Resolve stable athlete identity before enabling persistent training caches. Disconnect clears the local connection. Revoke a grant or regenerate a key separately at the provider.
+Credentials and summaries stay in memory by default. With explicit device consent, save a verified API key and athlete ID in unencrypted local storage and use a disposable, per-athlete IndexedDB cache. Older key-only consent never opts the athlete into persistent training data. OAuth tokens remain in memory. Never import V1 keys, sync credentials between devices or embed them in a build. Disconnect clears local access and the corresponding cache. Revoke a grant or regenerate a key separately at the provider.
 
 [Gate A](feasibility.md#gate-a-standalone-html-and-oauth) verifies each sign-in method and deployment. Local read-only work can proceed while approval is pending. [Gate B](feasibility.md#gate-b-shared-configuration) still blocks shared configuration writes for both methods.
 
@@ -223,6 +223,8 @@ Credentials are temporary by default. TrainLog can save a verified key in unencr
 The browser can only recover information still available from authorized providers. It cannot promise permanent archival storage, cross-device continuity of unsaved drafts or immediate remote erasure on an offline device.
 
 ### Read and refresh
+
+**Current activity implementation** · The key adapter resolves the authenticated athlete on connection. The OAuth adapter uses the grant identity. A remembered browser can show its last complete week during a temporary outage. A verified identity mismatch or denied access ends the session and purges the partition. Daily records combine activity summaries, ID indexes and timestamps. The visible week loads first. A background request fills uncovered recent history through the prior Sunday. The dashboard can estimate serialized cache size on demand. Full historical checkpoints, quota policy and shared settings recovery remain planned.
 
 1. Resolve the active provider and athlete, grant and requested period. Derive a cache key from identity, resource, coverage, inputs and relevant schema or algorithm versions.
 2. Return any valid snapshot with coverage and freshness. A known empty day is distinct from a missing day. Fetch missing data through the coordinator. Keep costly streams lazy unless explicitly requested.

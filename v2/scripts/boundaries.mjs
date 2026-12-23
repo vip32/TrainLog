@@ -63,7 +63,7 @@ function check(files) {
         } else {
           const allowed =
             layer === "infrastructure"
-              ? ["zod"]
+              ? ["zod", "dexie"]
               : ["app", "features", "ui"].includes(layer)
                 ? ["react", "react-dom"]
                 : [];

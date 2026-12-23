@@ -289,6 +289,38 @@ button:hover:enabled {
 .controls {
   margin: 18px 0;
 }
+.sync-state {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  margin-bottom: 14px;
+}
+.sync-state select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  margin-left: 5px;
+}
+.cache-toggle {
+  padding: 5px 0;
+  min-height: 36px;
+  border: none;
+  color: var(--accent);
+  background: none;
+}
+.cache-info {
+  margin-bottom: 16px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border-radius: 12px;
+}
 .controls button:last-child {
   margin-left: auto;
   color: var(--accent);

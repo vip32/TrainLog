@@ -15,6 +15,7 @@ export function calendarWeek(offset = 0, now = new Date()) {
   });
   return {
     days,
+    today: new Date(today).toISOString().slice(0, 10),
     oldest: days[0] as string,
     newest: days[6] as string,
     label: format.formatRange(monday, monday + 6 * DAY),

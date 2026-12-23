@@ -20,7 +20,7 @@ const oauth =
     ? new PublicClient("https://intervals.icu", "2747", redirect)
     : null;
 const key = allowsLocalKey() ? new LocalKey() : null;
-const keySession = key && connection(key, () => key.verified());
+const keySession = key && connection(key);
 const oauthSession = oauth && connection(oauth);
 
 function TrainLog({ initial, error }: { initial: Connection | null; error: string }) {
@@ -43,7 +43,11 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
     [session],
   );
   useEffect(() => {
-    if (key && session === keySession) return key.watch(() => exit(false, false));
+    if (key && session && session === keySession)
+      return key.watch(() => {
+        session.release();
+        exit(false, false);
+      });
   }, [exit, session]);
 
   return (
@@ -124,8 +128,8 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                   <input name="remember" type="checkbox" disabled={starting} /> Remember this device
                 </label>
                 <p className="hint">
-                  Leave unchecked to forget the key on reload. If selected, the verified key is
-                  stored unencrypted in this browser. Only use a trusted device.
+                  Save the verified key and activity summaries unencrypted in this browser. Leave
+                  unchecked to keep them in this tab only.
                 </p>
                 <button type="submit" className="primary" disabled={starting}>
                   Connect

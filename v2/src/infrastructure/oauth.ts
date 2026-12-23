@@ -31,6 +31,7 @@ function nonce() {
 // response to an opaque origin or embed a secret in the client.
 export class PublicClient implements ActivityAuth {
   private token?: string;
+  athleteId?: string;
   private generation = 0;
   constructor(
     private readonly issuer: string,
@@ -118,6 +119,7 @@ export class PublicClient implements ActivityAuth {
       throw Error("Permission required");
     if (generation !== this.generation) throw Error("Session changed");
     this.token = data.access_token;
+    this.athleteId = data.athlete.id;
   }
   authorization() {
     if (!this.token) throw Error("Sign in required");
@@ -126,6 +128,7 @@ export class PublicClient implements ActivityAuth {
   logout() {
     this.generation++;
     this.token = undefined;
+    this.athleteId = undefined;
     sessionStorage.removeItem(sessionKey);
   }
 }

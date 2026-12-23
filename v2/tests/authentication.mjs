@@ -20,7 +20,7 @@ async function setup(browser, folder, base) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   context.setDefaultTimeout(7500);
   context.on("weberror", (e) => errors.push(e.error().name));
-  const mock = { method: "key", status: 200, reads: [], exchanges: 0 };
+  const mock = { method: "key", status: 200, reads: [], exchanges: 0, owner: "test" };
   let challenge;
   await context.route("**/*", async (route) => {
     const req = route.request(),
@@ -72,6 +72,19 @@ async function setup(browser, folder, base) {
           },
         });
       }
+      if (url.pathname === "/api/v1/athlete/0") {
+        assert.equal(mock.method, "key");
+        assert.equal(req.method(), "GET");
+        assert.ok(
+          req.headers().authorization ===
+            `Basic ${Buffer.from(`API_KEY:${fixtureKey}`).toString("base64")}`,
+        );
+        return route.fulfill({
+          headers,
+          status: mock.status,
+          json: { id: mock.owner, name: "Ignored profile data" },
+        });
+      }
       if (url.pathname === "/api/v1/athlete/0/activities") {
         assert.equal(req.method(), "GET");
         const auth =
@@ -90,6 +103,7 @@ async function setup(browser, folder, base) {
           start_date_local: `${day}T08:30:00`,
           icu_training_load: 47,
         };
+        if (mock.respond && day === "2026-12-21") return mock.respond(route, headers, ride);
         return route.fulfill({
           headers,
           status: mock.status,
@@ -146,7 +160,7 @@ async function keySignIn(browser, base, folder = "dist") {
   if (base === loopback) {
     await connect(page, true);
     await loaded(page);
-    assert.ok((await saved(page)) === fixtureKey);
+    assert.deepEqual(JSON.parse(await saved(page)), { key: fixtureKey, owner: "test" });
     await page.reload();
     await loaded(page);
     await page.setViewportSize({ width: 1280, height: 840 });
@@ -249,6 +263,112 @@ async function bothMethods(browser) {
   await page.context().close();
 }
 
+async function recovery(browser) {
+  const { page, mock } = await setup(browser, "dist", loopback);
+  const context = page.context();
+  const databases = () =>
+    page.evaluate(async () =>
+      (await indexedDB.databases())
+        .map((db) => db.name)
+        .filter((name) => name?.startsWith("trainlog:v2:")),
+    );
+  const login = page.locator("#credential");
+  await connect(page, false);
+  await loaded(page);
+  assert.deepEqual(await databases(), []);
+  await click(page, "Disconnect");
+  await connect(page, true);
+  await loaded(page);
+  await page.getByText(/Device cache/).waitFor();
+  assert.deepEqual(await databases(), ["trainlog:v2:intervals:test"]);
+  mock.status = 503;
+  await page.reload();
+  await page.getByText(/last successful result/).waitFor();
+  await loaded(page);
+  mock.status = 200;
+  mock.respond = (route, headers) => route.fulfill({ headers, json: [{}] });
+  await click(page, "Refresh");
+  await page.getByText(/Incomplete response/).waitFor();
+  await loaded(page);
+  const other = await context.newPage();
+  await other.clock.setFixedTime(new Date(2026, 11, 23, 12));
+  const prior = mock.reads.filter((r) => r[0] === "2026-12-21").length;
+  await other.goto(loopback);
+  await loaded(other);
+  assert.equal(mock.reads.filter((r) => r[0] === "2026-12-21").length, prior);
+  mock.respond = (route, headers, ride) =>
+    route.fulfill({ headers, json: [{ ...ride, name: "Edited ride", icu_training_load: 71 }] });
+  await click(page, "Refresh");
+  for (const tab of [page, other]) {
+    await tab.getByText("Edited ride").waitFor();
+    assert.equal(await tab.locator("dd").last().innerText(), "71");
+  }
+  await other.close();
+  await page.getByText(/New activity data/).waitFor();
+  mock.respond = (route, headers) => route.fulfill({ headers, json: [] });
+  await click(page, "Refresh");
+  await page.getByText(/No activities/).waitFor();
+  await page.reload();
+  await page.getByText(/No activities/).waitFor();
+  mock.owner = "different";
+  await page.reload();
+  await page.getByText(/Access denied/).waitFor();
+  assert.equal(await saved(page), null);
+  assert.deepEqual(await databases(), []);
+  const response = Promise.withResolvers(),
+    released = Promise.withResolvers();
+  mock.respond = async (route, headers, ride) => {
+    await response.promise;
+    try {
+      await route.fulfill({ headers, json: [{ ...ride, name: "Late result" }] });
+    } finally {
+      released.resolve();
+    }
+  };
+  const started = page.waitForRequest(/\/activities\?/);
+  await connect(page, true);
+  await started;
+  await click(page, "Disconnect");
+  await login.waitFor();
+  mock.owner = "third";
+  mock.respond = null;
+  await connect(page, false);
+  await loaded(page);
+  response.resolve();
+  await released.promise;
+  assert.equal(await saved(page), null);
+  assert.equal(await page.getByText("Late result").count(), 0);
+  assert.deepEqual(await databases(), []);
+  mock.respond = (route, headers) =>
+    route.fulfill({ status: 429, headers: { ...headers, "Retry-After": "120" }, json: {} });
+  await click(page, "Refresh");
+  await page.getByText(/Request limit reached/).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).isDisabled(), true);
+  await context.close();
+}
+
+async function recentHistory(browser) {
+  const { page, mock } = await setup(browser, "dist", loopback);
+  const history = page.waitForResponse((r) => r.url().includes("newest=2026-12-20"));
+  await connect(page, true);
+  await loaded(page);
+  await page.getByRole("button", { name: /Device cache/ }).click();
+  await history;
+  await page.getByText(/94 days checked/).waitFor();
+  assert.equal(mock.reads.length, 2);
+  assert.deepEqual(mock.reads[0], ["2026-12-21", "2026-12-27T23:59:59"]);
+  assert.equal(Date.parse("2026-12-23") - Date.parse(mock.reads[1][0]), 89 * 86400000);
+  await click(page, "Previous week");
+  await page.getByText(/No activities/).waitFor();
+  assert.equal(mock.reads.length, 2);
+  await page.getByRole("combobox").selectOption("1");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByRole("button", { name: "Refresh", exact: true, disabled: false }).waitFor();
+  await click(page, "Disconnect");
+  await page.locator("#credential").waitFor();
+  await page.context().close();
+}
+
 for (const folder of [pending, enabled]) {
   const script = await readFile(`${folder}/app.js`, "utf8");
   assert.doesNotMatch(
@@ -260,6 +380,8 @@ for (const folder of [pending, enabled]) {
 for (const engine of [chromium, firefox]) {
   const browser = await engine.launch();
   try {
+    await recovery(browser);
+    await recentHistory(browser);
     await keySignIn(browser, loopback);
     await keySignIn(browser, pathToFileURL(resolve("dist/index.html")).href);
     for (const folder of [pending, enabled]) {
