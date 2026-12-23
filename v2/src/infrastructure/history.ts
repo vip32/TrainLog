@@ -1,0 +1,334 @@
+import type { History, Policy, Progress } from "../application/connection";
+import { calendarWeek } from "../domain/calendarWeek";
+import {
+  AccessDenied,
+  type ActivityAuth,
+  fetchRange,
+  type Range,
+  ReadFailure,
+  type Summary,
+  Unavailable,
+} from "./activities";
+import type { ActivityCache } from "./activityCache";
+import { type IndexRow, type Kind, readIndex, readResource } from "./resources";
+
+type Task = { kind: Kind | "activities"; range: Range; id?: string; label: string };
+const recent = (today: string) =>
+  new Date(Date.parse(today) - 89 * 86400000).toISOString().slice(0, 10);
+function lower(policy: Policy, today: string) {
+  if (policy.profile === "Minimal") return recent(today);
+  if (policy.profile === "Custom") {
+    if (
+      !Number.isInteger(policy.year) ||
+      policy.year < 1900 ||
+      policy.year > Number(today.slice(0, 4))
+    )
+      throw new ReadFailure("malformed");
+    return `${policy.year}-01-01`;
+  }
+  return "1900-01-01";
+}
+export function plan(policy: Policy, today: string, index: IndexRow[], cached?: string) {
+  const floor = lower(policy, today);
+  const earliest = index.reduce(
+    (min, a) => (a.start_date_local < min ? a.start_date_local.slice(0, 10) : min),
+    cached && cached < today ? cached : today,
+  );
+  const first = Math.max(+floor.slice(0, 4), +earliest.slice(0, 4)),
+    last = +today.slice(0, 4);
+  const tasks: Task[] = [];
+  for (let year = last; year >= first; year--) {
+    const jan = `${year}-01-01`;
+    tasks.push({
+      kind: "activities",
+      range: { oldest: jan < floor ? floor : jan, newest: year === last ? today : `${year}-12-31` },
+      label: `Activities · ${year}`,
+    });
+  }
+  const range = { oldest: floor, newest: today };
+  for (const kind of [
+    "settings",
+    "sports",
+    "device",
+    "wellness",
+    "events",
+    "seasons",
+    "power",
+    "pace",
+  ] as const) {
+    const labels = {
+      settings: "Athlete settings",
+      sports: "Sport settings",
+      device: "Display settings",
+      wellness: "Wellness",
+      events: "Calendar",
+      seasons: "Seasons",
+      power: "Power curves",
+      pace: "Pace curves",
+    };
+    const newest =
+      kind === "events" ? `${last + 2}-12-31` : kind === "seasons" ? "2100-12-31" : today;
+    tasks.push({ kind, range: { ...range, newest }, label: labels[kind] });
+  }
+  for (const a of [...index].sort((a, b) => b.start_date_local.localeCompare(a.start_date_local))) {
+    const day = a.start_date_local.slice(0, 10);
+    const all = policy.profile === "Complete" || (policy.profile === "Custom" && policy.streams);
+    if (!all && (policy.profile !== "Balanced" || day < recent(today))) continue;
+    const attrs = { range: { oldest: day, newest: day }, id: a.id };
+    if (all) tasks.push({ ...attrs, kind: "detail", label: `Activity details · ${day}` });
+    tasks.push({ ...attrs, kind: "streams", label: `Sensor data · ${day}` });
+  }
+  return tasks;
+}
+
+export function matches(index: IndexRow[], range: Range, rows: Summary[]) {
+  const expected = new Map(
+    index
+      .filter((a) => {
+        const day = a.start_date_local.slice(0, 10);
+        return day >= range.oldest && day <= range.newest;
+      })
+      .map((a) => [a.id, a]),
+  );
+  return (
+    expected.size === rows.length &&
+    rows.every((a) => {
+      const r = expected.get(a.id);
+      return (
+        r &&
+        r.start_date_local === a.start &&
+        r.type === a.type &&
+        r.icu_sync_date === a.metrics?.icu_sync_date
+      );
+    })
+  );
+}
+function delay(ms: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", stop, { once: true });
+  });
+}
+type Execute = <T>(signal: AbortSignal, task: () => Promise<T>) => Promise<T>;
+export function createHistory(
+  auth: ActivityAuth,
+  cache: ActivityCache,
+  owner: () => string | undefined,
+  stop: AbortSignal,
+  execute: Execute,
+): History {
+  let controller: AbortController | undefined;
+  const listeners = new Set<() => void>();
+  cache.onHistory = () => {
+    for (const fn of listeners) fn();
+  };
+  cache.onPause = () => controller?.abort();
+  async function run(policy?: Policy) {
+    const athlete = owner();
+    if (!athlete || controller || stop.aborted) return;
+    const control = new AbortController();
+    controller = control;
+    const signal = AbortSignal.any([control.signal, stop]);
+    async function work(athlete: string) {
+      const saved = await cache.status();
+      const today = calendarWeek().today;
+      if (!policy && (!saved || (saved.status === "complete" && saved.checkedOn === today))) return;
+      const incremental = !policy && saved?.status === "complete";
+      const chosen = policy ?? saved?.policy;
+      if (!chosen) return;
+      let current: Progress =
+        !policy && saved && !incremental
+          ? { ...saved, status: "running", label: "Checking activity index", retryAt: 0 }
+          : {
+              id: "history",
+              policy: chosen,
+              done: 0,
+              total: 0,
+              status: "running",
+              label: "Checking activity index",
+              signature: "",
+              checkedOn: today,
+              incremental,
+              unavailable: [],
+              skipped: 0,
+              retryAt: 0,
+            };
+      try {
+        await cache.save(signal, current);
+        const range = { oldest: lower(chosen, today), newest: today };
+        const index = await execute(signal, () => readIndex(auth, range, signal));
+        const tasks = plan(chosen, today, index, await cache.earliest());
+        const digest = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(JSON.stringify([today, chosen, index, tasks.length])),
+        );
+        const signature = Array.from(new Uint8Array(digest)).join(".");
+        if (signature !== current.signature || current.done > tasks.length)
+          current = { ...current, signature, done: 0, skipped: 0, unavailable: [] };
+        current = { ...current, total: tasks.length };
+        if (chosen.profile === "Minimal" && !current.done) await cache.trim(signal, range.oldest);
+        // Daily checks reuse only streams left after all activity invalidations.
+        let existing: Set<string> | undefined;
+        for (const [i, task] of tasks.entries()) {
+          if (i < current.done) continue;
+          if (current.incremental) {
+            if (task.kind === "activities" && i > 0) {
+              const prior = await cache.read(task.range);
+              if (
+                prior &&
+                Date.now() - prior.checkedAt < 7 * 86400000 &&
+                matches(index, task.range, prior.rows)
+              )
+                continue;
+            }
+            if (task.id) {
+              existing ??= await cache.keys();
+              if (existing.has(`${task.kind}:${task.id}`)) continue;
+            }
+          }
+          current = { ...current, label: task.label };
+          await cache.save(signal, current);
+          await delay(task.id ? 350 : 120, signal);
+          const next = { ...current, done: i + 1 };
+          await execute(signal, async () => {
+            if (task.kind === "activities") {
+              const batch = await fetchRange(auth, task.range, signal);
+              if (batch.skipped || !matches(index, task.range, batch.rows))
+                throw new ReadFailure("partial");
+              await cache.replace(
+                task.range,
+                { rows: batch.rows, checkedAt: Date.now() },
+                signal,
+                next,
+              );
+              return;
+            }
+            try {
+              const item = await readResource(
+                auth,
+                athlete,
+                task.kind,
+                task.range,
+                signal,
+                task.id,
+              );
+              await cache.save(signal, next, item);
+            } catch (error) {
+              if (
+                !(error instanceof Unavailable) &&
+                !(error instanceof ReadFailure && ["partial", "malformed"].includes(error.kind))
+              )
+                throw error;
+              const reason = error instanceof Unavailable ? error.reason : error.kind;
+              next.unavailable = [...new Set([...next.unavailable, `${task.kind} (${reason})`])];
+              next.skipped++;
+              await cache.save(signal, next);
+            }
+          });
+          current = next;
+        }
+        await cache.save(signal, {
+          ...current,
+          status: "complete",
+          done: tasks.length,
+          checkedOn: today,
+          label: current.skipped ? "Finished with unavailable data" : "Sync complete",
+        });
+      } catch (error) {
+        if (stop.aborted) return;
+        if (error instanceof AccessDenied) throw error;
+        const failure = error instanceof ReadFailure ? error : undefined;
+        const reason =
+          failure?.kind === "rate"
+            ? "Request limit reached"
+            : failure?.kind === "partial"
+              ? "Incomplete response. Saved data kept"
+              : failure?.kind === "malformed"
+                ? "Unverified data"
+                : failure
+                  ? "Connection interrupted"
+                  : "Storage unavailable. Free space to continue";
+        await cache.save(stop, {
+          ...current,
+          status: signal.aborted ? "paused" : "error",
+          label: signal.aborted ? "Sync paused" : `${reason} · ${current.label}`,
+          retryAt:
+            failure && ["offline", "network"].includes(failure.kind)
+              ? Date.now() + 60000
+              : (failure?.retryAt ?? 0),
+        });
+      }
+    }
+    try {
+      if (cache.persistent && navigator.locks)
+        await navigator.locks.request(
+          `trainlog:history:${athlete}`,
+          { ifAvailable: true },
+          (lock) => (lock ? work(athlete) : undefined),
+        );
+      else await work(athlete);
+    } finally {
+      controller = undefined;
+    }
+  }
+  return {
+    run,
+    status: () => cache.status(),
+    pause: () => cache.pause(),
+    trim: () => cache.trim(stop),
+    subscribe(fn) {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    async detail(id, date, requestSignal) {
+      const athlete = owner();
+      if (!athlete && !cache.persistent) throw new ReadFailure("offline");
+      const signal = AbortSignal.any([requestSignal, stop]);
+      return execute(signal, async () => {
+        async function get<K extends "detail" | "streams">(kind: K, athlete?: string) {
+          const saved = await cache.resource(kind, id);
+          if (saved) return saved;
+          if (!athlete) throw new Unavailable("missing");
+          const item = await readResource(
+            auth,
+            athlete,
+            kind,
+            { oldest: date, newest: date },
+            signal,
+            id,
+          );
+          await cache.save(signal, undefined, item);
+          return cache.resource(kind, id);
+        }
+        const result = await get("detail", athlete);
+        if (!result) throw new ReadFailure("malformed");
+        const data = result.value;
+        const streams = await get("streams", athlete).catch((e) => {
+          if (!(e instanceof Unavailable)) throw e;
+          return undefined;
+        });
+        return {
+          checkedAt: result.checkedAt,
+          distance: data.distance,
+          watts: data.icu_average_watts,
+          heartRate: data.average_heartrate,
+          intervals: data.icu_intervals?.length,
+          sensors:
+            streams?.value
+              .filter((s) => s.type !== "time" && s.data.some((n) => n !== null))
+              .map((s) => s.type) ?? [],
+        };
+      });
+    },
+  };
+}

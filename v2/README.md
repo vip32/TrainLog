@@ -1,6 +1,6 @@
 # TrainLog V2
 
-One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only weekly dashboard. [V1](../README.md) remains available separately during migration. Calendar writes and full-history synchronization are still pending in V2.
+One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only weekly dashboard. [V1](../README.md) remains available separately during migration. API-key sessions support full-history synchronization. Calendar mutations remain disabled.
 
 ## Build and run
 
@@ -29,6 +29,23 @@ Reloading forgets the key by default. **Remember this device** saves the verifie
 OAuth approval is pending. Until approval the shared page offers a local download. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/). After approval, set `TRAINLOG_OAUTH_APPROVED=true` for the same build command and verify [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth) before release. Client 2747 uses the exact registered callbacks, S256 PKCE and activity read access. OAuth tokens remain in memory. On registered loopback addresses both options appear after approval. Disconnect before switching methods. Local key access continues to work after approval.
 
 The dashboard loads the current Monday–Sunday week first and checks recent history in the background. Navigate weeks or refresh manually. Choose 1, 5 or 10 minutes for automatic refresh. This setting lasts for the session until shared settings are available. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete week. Clearing browser data never deletes records at the provider.
+
+## History sync
+
+In the [local download](https://vip32.github.io/TrainLog/TrainLog.html) or a loopback build, connect with your API key. Open **History sync** and choose **Sync all**. With **Remember this device** enabled, the cache and checkpoint survive reloads. Otherwise they last only in this tab. The first historical import is opt-in. The weekly dashboard remains usable during sync.
+
+| Cache profile | Data requested |
+|---|---|
+| Minimal | Latest 90 days. Clears older cached activities and stored sensor data at start |
+| Balanced (default) | All summaries plus recent power and heart rate streams for 90 days |
+| Complete | All summaries, per-activity details, intervals and available power and heart rate streams |
+| Custom | Activities from a chosen year with optional details and streams |
+
+Every profile includes authorized wellness, calendar, season, sport, display settings and effort data. The local size estimate counts serialized training payloads and coverage records. It excludes browser overhead. Use **Go to week** to inspect past activities. Select an activity name to load details on demand. **Free space** clears details, streams and curves. **Disconnect** removes the local connection and cache.
+
+A sync checks the activity index from the profile start (1900 for all history) through today. It retrieves calendar years newest first, including previously cached years with no remaining activities. Each complete year, its coverage, dependent invalidations and the checkpoint commit together. Incomplete activity ranges stop the job. Missing or inaccessible optional resources are listed separately. Calendar events extend through the next two calendar years and season markers through 2100.
+
+**Pause** remains in effect until **Resume**. Interrupted jobs recheck the index and restart if it changed. Remembered tabs use Web Locks where available to share one job. Leave a tab open to run it. After a successful import, the next day’s check reuses unchanged sensor data and verifies older years against the index, re-reading them at least every seven days while active. Use **Resync all** to force a fresh read of every selected resource after remote edits. Each browser rebuilds its own cache from the provider.
 
 ## Verification
 

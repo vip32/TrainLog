@@ -1,7 +1,39 @@
 import Dexie, { type Table } from "dexie";
 import { z } from "zod";
+import type { Progress } from "../application/connection";
 import { type Range, type Summary, summarySchema } from "./activities";
+import { type Entry, type Kind, parseResource, type Resource } from "./resources";
 
+const checkpoint = z.object({
+  id: z.literal("history"),
+  policy: z.object({
+    profile: z.enum(["Minimal", "Balanced", "Complete", "Custom"]),
+    year: z.number().int().min(1900).max(2100),
+    streams: z.boolean(),
+  }),
+  status: z.enum(["running", "paused", "complete", "error"]),
+  done: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  label: z.string(),
+  signature: z.string(),
+  checkedOn: z.iso.date(),
+  incremental: z.boolean(),
+  unavailable: z.array(z.string()),
+  skipped: z.number().int().nonnegative(),
+  retryAt: z.number().nonnegative(),
+});
+function invalidated(old: Day[], next: Map<string, Day>) {
+  const changes = new Map<string, string>();
+  for (const day of old) for (const item of day.rows) changes.set(item.id, JSON.stringify(item));
+  for (const day of next.values())
+    for (const item of day.rows) {
+      if (changes.get(item.id) === JSON.stringify(item)) changes.delete(item.id);
+      else changes.set(item.id, "changed");
+    }
+  return changes.size
+    ? ["power", "pace", ...[...changes.keys()].flatMap((id) => [`detail:${id}`, `streams:${id}`])]
+    : [];
+}
 const daySchema = z
   .object({
     date: z.iso.date(),
@@ -50,8 +82,12 @@ export class ActivityCache {
   private memory = new Map<string, Day>();
   private db?: Dexie;
   private days?: Table<Day, string>;
+  private resources = new Map<string, Entry>();
+  private progress?: Progress;
   private owner?: string;
   private channel?: BroadcastChannel;
+  onHistory?: () => void;
+  onPause?: () => void;
   onCommit?: () => void;
   warning = "";
   get persistent() {
@@ -60,7 +96,13 @@ export class ActivityCache {
   async usage() {
     const records = this.days ? await this.days.toArray() : [...this.memory.values()];
     const valid = records.map((value) => daySchema.parse(value));
-    const bytes = new TextEncoder().encode(JSON.stringify(valid)).byteLength;
+    let extra = 0;
+    if (this.persistent)
+      await this.entries.orderBy("bytes").eachKey((k) => {
+        extra += Number(k);
+      });
+    else for (const entry of this.resources.values()) extra += entry.bytes;
+    const bytes = extra + new TextEncoder().encode(JSON.stringify(valid)).byteLength;
     return {
       days: valid.length,
       activities: valid.reduce((sum, day) => sum + day.rows.length, 0),
@@ -73,15 +115,126 @@ export class ActivityCache {
     try {
       const db = new Dexie(`trainlog:v2:intervals:${owner}`);
       db.version(1).stores({ activityDays: "date,*ids" });
+      db.version(2).stores({ resources: "key,kind,bytes,checkedAt", jobs: "id" });
       this.db = db;
       this.days = db.table("activityDays");
       if (typeof BroadcastChannel !== "undefined") {
         this.channel = new BroadcastChannel(db.name);
-        this.channel.onmessage = () => this.onCommit?.();
+        this.channel.onmessage = ({ data }) => {
+          if (data === "pause") this.onPause?.();
+          if (data === "updated") this.onCommit?.();
+          this.onHistory?.();
+        };
       }
     } catch {
       this.fallback();
     }
+  }
+  private get entries(): Table<Entry, string> {
+    if (!this.db || !this.days) throw Error("Cache closed");
+    return this.db.table("resources");
+  }
+  async keys() {
+    return new Set(
+      this.persistent ? await this.entries.toCollection().primaryKeys() : this.resources.keys(),
+    );
+  }
+  async earliest() {
+    if (this.days) return (await this.days.orderBy("date").first())?.date;
+    return [...this.memory.keys()].sort()[0];
+  }
+  async cooldown(until?: number) {
+    if (!this.persistent || !this.db) return 0;
+    try {
+      const jobs = this.db.table("jobs");
+      if (until) await jobs.put({ id: "cooldown", until });
+      const time = (await jobs.get("cooldown"))?.until;
+      return Number.isFinite(time) ? Number(time) : 0;
+    } catch {
+      return 0;
+    }
+  }
+  async status() {
+    const saved = this.persistent ? await this.db?.table("jobs").get("history") : this.progress;
+    return checkpoint.safeParse(saved).data;
+  }
+  pause() {
+    this.channel?.postMessage("pause");
+    this.onPause?.();
+  }
+  private announce() {
+    if (this.persistent) this.channel?.postMessage("history");
+    this.onHistory?.();
+  }
+  async resource<K extends Kind>(
+    kind: K,
+    activity?: string,
+  ): Promise<{ value: Resource<K>; checkedAt: number } | undefined> {
+    const key = activity ? `${kind}:${activity}` : kind;
+    const item = this.persistent ? await this.entries.get(key) : this.resources.get(key);
+    if (
+      !item ||
+      item.kind !== kind ||
+      item.activity !== activity ||
+      !Number.isFinite(item.checkedAt)
+    )
+      return;
+    try {
+      return {
+        value: parseResource(kind, item.value, item.range, activity),
+        checkedAt: item.checkedAt,
+      };
+    } catch {
+      return;
+    }
+  }
+  async save(signal: AbortSignal, progress?: Progress, entry?: Entry) {
+    signal.throwIfAborted();
+    if (this.db && this.days) {
+      const jobs = this.db.table("jobs");
+      await this.db.transaction("rw", jobs, this.entries, async () => {
+        if (entry) await this.entries.put(entry);
+        if (progress) await jobs.put(progress);
+        signal.throwIfAborted();
+      });
+    } else {
+      if (entry) this.resources.set(entry.key, entry);
+      if (progress) this.progress = progress;
+    }
+    this.announce();
+  }
+  async trim(signal: AbortSignal, cutoff?: string) {
+    signal.throwIfAborted();
+    const discard = (e: Entry) =>
+      e.kind === "power" ||
+      e.kind === "pace" ||
+      e.kind === "streams" ||
+      e.kind === "detail" ||
+      (cutoff && e.range.oldest < cutoff);
+    if (this.db && this.days) {
+      const days = this.days;
+      const jobs = this.db.table("jobs");
+      await this.db.transaction("rw", days, this.entries, jobs, async () => {
+        if (!cutoff) {
+          const saved = checkpoint.safeParse(await jobs.get("history")).data;
+          if (saved && saved.status !== "complete")
+            await jobs.put({ ...saved, done: 0, skipped: 0, signature: "", unavailable: [] });
+        }
+        await this.entries.where("kind").anyOf(["power", "pace"]).delete();
+        for (const kind of ["streams", "detail"])
+          await this.entries.where("kind").equals(kind).delete();
+        if (cutoff) {
+          await this.entries.filter((e) => !!discard(e)).delete();
+          await days.where("date").below(cutoff).delete();
+        }
+        signal.throwIfAborted();
+      });
+    }
+    if (!cutoff && this.progress && this.progress.status !== "complete")
+      this.progress = { ...this.progress, done: 0, skipped: 0, signature: "", unavailable: [] };
+    for (const [key, e] of this.resources) if (discard(e)) this.resources.delete(key);
+    if (cutoff) for (const key of this.memory.keys()) if (key < cutoff) this.memory.delete(key);
+    this.announce();
   }
   private fallback() {
     this.db?.close();
@@ -112,7 +265,7 @@ export class ActivityCache {
     }
     return { rows, checkedAt };
   }
-  async replace(range: Range, batch: Batch, signal: AbortSignal) {
+  async replace(range: Range, batch: Batch, signal: AbortSignal, progress?: Progress) {
     signal.throwIfAborted();
     const next = bucket(range, batch);
     const ids = new Set(batch.rows.map((row) => row.id));
@@ -120,7 +273,7 @@ export class ActivityCache {
     const db = this.db;
     if (days && db) {
       try {
-        await db.transaction("rw", days, async (tx) => {
+        await db.transaction("rw", days, this.entries, db.table("jobs"), async (tx) => {
           const cancel = () => tx.abort();
           signal.throwIfAborted();
           signal.addEventListener("abort", cancel, { once: true });
@@ -135,29 +288,53 @@ export class ActivityCache {
             for (const day of moved) {
               if (!next.has(day.date)) next.set(day.date, withoutMoved(daySchema.parse(day), ids));
             }
+            const old = await days.bulkGet([...next.keys()]);
+            const keys = invalidated(
+              old.filter((d): d is Day => !!d),
+              next,
+            );
+            if (keys.length) await this.entries.bulkDelete(keys);
+            if (progress) await db.table("jobs").put(progress);
             await days.bulkPut([...next.values()]);
             signal.throwIfAborted();
           } finally {
             signal.removeEventListener("abort", cancel);
           }
         });
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
+        if (progress) throw error;
         this.fallback();
       }
     }
     signal.throwIfAborted();
+    if (!this.persistent) {
+      const old = [...this.memory.values()].filter(
+        (d) => next.has(d.date) || d.ids.some((id) => ids.has(id)),
+      );
+      for (const d of old) if (!next.has(d.date)) next.set(d.date, withoutMoved(d, ids));
+      for (const key of invalidated(old, next)) this.resources.delete(key);
+      if (progress) this.progress = progress;
+    }
     for (const [date, value] of this.memory) {
       if (!next.has(date) && value.ids.some((id) => ids.has(id)))
         this.memory.set(date, withoutMoved(value, ids));
     }
     for (const [date, value] of next) this.memory.set(date, value);
     if (this.persistent) this.channel?.postMessage("updated");
+    if (progress) {
+      this.onCommit?.();
+      this.onHistory?.();
+    }
   }
   close() {
     this.channel?.close();
     this.channel = undefined;
     this.onCommit = undefined;
+    this.onPause = undefined;
+    this.onHistory = undefined;
+    this.resources.clear();
+    this.progress = undefined;
     this.memory.clear();
     const db = this.db;
     this.db = undefined;

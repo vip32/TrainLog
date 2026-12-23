@@ -1,4 +1,4 @@
-import type { Connection, Snapshot } from "../application/connection";
+import type { Connection, History, Snapshot } from "../application/connection";
 import type { CalendarWeek } from "../domain/calendarWeek";
 import {
   AccessDenied,
@@ -10,10 +10,12 @@ import {
   toWeek,
 } from "./activities";
 import { ActivityCache, type Batch } from "./activityCache";
+import { createHistory } from "./history";
 
 const MINUTE = 60000;
 type State = {
   cache: ActivityCache;
+  history?: History;
   owner?: string;
   stop: AbortController;
   warning?: string;
@@ -51,6 +53,7 @@ export function connection(auth: ActivityAuth): Connection {
   }
   async function attempt<T>(state: State, signal: AbortSignal, fn: () => Promise<T>) {
     signal.throwIfAborted();
+    if (state.cache.persistent) state.retry = Math.max(state.retry, await state.cache.cooldown());
     if (state.retry > Date.now()) throw new ReadFailure("rate", state.retry);
     try {
       const data = await fn();
@@ -59,18 +62,31 @@ export function connection(auth: ActivityAuth): Connection {
       return data;
     } catch (error) {
       signal.throwIfAborted();
-      if (error instanceof ReadFailure && error.kind === "rate") state.retry = error.retryAt;
+      if (error instanceof ReadFailure && error.kind === "rate") {
+        state.retry = error.retryAt;
+        await state.cache.cooldown(state.retry);
+      }
       if (error instanceof ReadFailure && error.kind === "server") {
         state.failures++;
-        throw new ReadFailure(
-          "server",
-          Date.now() + Math.min(300000, 5000 * 2 ** Math.min(6, state.failures - 1)),
-        );
+        const backoff = Date.now() + Math.min(300000, 5000 * 2 ** Math.min(6, state.failures - 1));
+        throw new ReadFailure("server", backoff);
       }
       throw error;
     }
   }
   return {
+    get history() {
+      const state = current;
+      if (!auth.remember) return undefined;
+      state.history ??= createHistory(
+        auth,
+        state.cache,
+        () => state.owner,
+        state.stop.signal,
+        (signal, fn) => synchronized(state, signal, () => attempt(state, signal, fn)),
+      );
+      return state.history;
+    },
     usage: () => current.cache.usage(),
     subscribe(week, signal, notify) {
       const state = current;

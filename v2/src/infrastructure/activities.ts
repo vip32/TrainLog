@@ -30,13 +30,34 @@ export function retryAt(header: string | null, now = Date.now()) {
   return Number.isFinite(time) && time > now ? time : now + 60000;
 }
 
-async function request(
+export class Unavailable extends Error {
+  constructor(readonly reason: "missing" | "forbidden") {
+    super(reason);
+  }
+}
+export async function request(
   auth: ActivityAuth,
-  resource: "" | "/activities",
+  resource:
+    | ""
+    | "/activities"
+    | "/wellness"
+    | "/events"
+    | "/sport-settings"
+    | "/activity-pace-curves"
+    | "/activity-power-curves"
+    | "/settings/desktop"
+    | "/detail"
+    | "/streams",
   params: Record<string, string>,
   signal: AbortSignal,
+  activity?: string,
 ) {
-  const url = new URL(`https://intervals.icu/api/v1/athlete/0${resource}`);
+  const individual = resource === "/detail" || resource === "/streams";
+  if (individual && (!activity || !/^[\w-]+$/.test(activity))) throw new ReadFailure("malformed");
+  const path = individual
+    ? `/activity/${activity}${resource === "/streams" ? resource : ""}`
+    : `/athlete/0${resource}`;
+  const url = new URL(`https://intervals.icu/api/v1${path}`);
   url.search = new URLSearchParams(params).toString();
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(20000)]);
   const response = await fetch(url, {
@@ -51,6 +72,8 @@ async function request(
     throw new ReadFailure(navigator.onLine ? "network" : "offline");
   });
   signal.throwIfAborted();
+  if (resource && resource !== "/activities" && [403, 404].includes(response.status))
+    throw new Unavailable(response.status === 403 ? "forbidden" : "missing");
   if (response.status === 401 || response.status === 403) throw new AccessDenied();
   if (response.status === 429 || (response.status === 503 && response.headers.has("Retry-After")))
     throw new ReadFailure("rate", retryAt(response.headers.get("Retry-After")));
@@ -72,7 +95,42 @@ export async function identity(auth: ActivityAuth, signal: AbortSignal) {
   return result.data.id;
 }
 
-const row = z.object({
+const number = z.number().nullish(),
+  flag = z.boolean().nullish(),
+  list = z.array(z.number().nullable()).nullish();
+export const metrics = z.object({
+  distance: number,
+  elapsed_time: number,
+  total_elevation_gain: number,
+  icu_average_watts: number,
+  icu_weighted_avg_watts: number,
+  average_heartrate: number,
+  max_heartrate: number,
+  average_cadence: number,
+  average_speed: number,
+  average_temp: number,
+  average_weather_temp: number,
+  power_load: number,
+  hr_load: number,
+  icu_zone_times: z.array(z.object({ id: z.string(), secs: z.number() })).nullish(),
+  icu_hr_zone_times: list,
+  pace_zone_times: list,
+  decoupling: number,
+  paired_event_id: number,
+  icu_ignore_power: flag,
+  icu_ignore_hr: flag,
+  ignore_pace: flag,
+  ignore_velocity: flag,
+  trainer: flag,
+  device_name: z.string().nullish(),
+  icu_ftp: number,
+  icu_w_prime: number,
+  icu_power_zones: list,
+  icu_hr_zones: list,
+  threshold_pace: number,
+  icu_sync_date: z.string().nullish(),
+});
+export const row = z.object({
   id: z.union([z.string().min(1), z.number().int()]),
   start_date_local: z
     .string()
@@ -83,6 +141,7 @@ const row = z.object({
   name: z.string().nullish(),
   moving_time: z.number().nonnegative(),
   icu_training_load: z.number().nonnegative().nullish(),
+  ...metrics.shape,
 });
 const cycling = new Set([
   "Ride",
@@ -97,6 +156,9 @@ const running = new Set(["Run", "TrailRun", "VirtualRun"]);
 export const summarySchema = z.object({
   id: z.string().min(1),
   date: z.iso.date(),
+  type: z.string().optional(),
+  metrics: metrics.optional(),
+  start: z.string().optional(),
   sport: z.enum(["Cycling", "Running", "Other"]),
   name: z.string(),
   minutes: z.number().nonnegative(),
@@ -124,6 +186,9 @@ export function normalizeRange(input: unknown, range: Range) {
     const item: Summary = {
       id,
       date,
+      start: raw.start_date_local,
+      type: a.type,
+      metrics: metrics.parse(a),
       sport: cycling.has(a.type) ? "Cycling" : running.has(a.type) ? "Running" : "Other",
       name: a.name?.trim() || a.type,
       minutes: a.moving_time / 60,
@@ -152,7 +217,7 @@ export async function fetchRange(auth: ActivityAuth, range: Range, signal: Abort
     {
       oldest: range.oldest,
       newest: `${range.newest}T23:59:59`,
-      fields: "id,start_date_local,name,type,moving_time,icu_training_load",
+      fields: Object.keys(row.shape).join(","),
     },
     signal,
   );

@@ -369,6 +369,184 @@ async function recentHistory(browser) {
   await page.context().close();
 }
 
+async function allHistory(browser) {
+  const { page } = await setup(browser, "dist", loopback);
+  const sample = (id, day, name) => ({
+    id,
+    start_date_local: `${day}T09:30:00`,
+    type: "Ride",
+    moving_time: 1800,
+    name,
+    icu_average_watts: 182,
+    average_heartrate: 130,
+    distance: 12600,
+  });
+  let rides = [
+    sample("today", "2026-12-22", "Today ride"),
+    sample("old", "2025-03-04", "Early ride"),
+    sample("gone", "2025-03-05", "Deleted ride"),
+  ];
+  const calls = [];
+  let incomplete = false;
+  let blocked = true;
+  let denied = false;
+  const headers = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "authorization",
+  };
+  await page.context().route("https://intervals.icu/api/v1/**", async (route) => {
+    const req = route.request(),
+      url = new URL(req.url());
+    if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+    assert.equal(req.method(), "GET");
+    assert.ok(req.headers().authorization?.startsWith("Basic "));
+    const path = url.pathname.split("/").at(-1),
+      q = url.searchParams;
+    const oldest = q.get("oldest"),
+      newest = q.get("newest")?.slice(0, 10);
+    calls.push([path, oldest]);
+    const ok = (json) => route.fulfill({ headers, json });
+    switch (path) {
+      case "0":
+        return ok({ id: "test", timezone: "UTC", privateValue: "discard-me" });
+      case "activities": {
+        if (blocked && oldest === "2025-01-01") return route.abort();
+        if (incomplete && oldest === "2025-01-01") return ok([]);
+        return ok(
+          rides.filter(
+            (a) =>
+              a.start_date_local.slice(0, 10) >= oldest &&
+              a.start_date_local.slice(0, 10) <= newest,
+          ),
+        );
+      }
+      case "wellness":
+        return denied
+          ? route.fulfill({ headers, status: 403, json: {} })
+          : ok([{ id: "2026-02-01", ctl: 21, atl: 17 }]);
+      case "sport-settings":
+        return ok([{ id: 1, types: ["Ride"], ftp: 200 }]);
+      case "desktop":
+        return ok({ other: "discard-me" });
+      case "events":
+        return ok([{ id: 3, category: "SEASON_START", start_date_local: "2026-01-01" }]);
+      case "activity-power-curves":
+        return ok({ curves: [{ id: "old", watts: [300, 290, 280, 230, 200, 192, null] }] });
+      case "activity-pace-curves":
+        return ok([]);
+      case "streams":
+        return ok([
+          { type: "time", data: [0, 1] },
+          { type: "watts", data: [182, 182] },
+        ]);
+      default: {
+        const ride = rides.find((r) => r.id === path);
+        assert.ok(ride);
+        return ok({ ...ride, icu_intervals: [{ type: "WORK" }] });
+      }
+    }
+  });
+  await connect(page, true);
+  await page.getByText("Today ride").waitFor();
+  const open = () => page.getByRole("button", { name: /History sync/ }).click();
+  await open();
+  await page.getByLabel("Cache profile").selectOption("Complete");
+  await click(page, "Sync all");
+  await page.getByText(/Connection interrupted/).waitFor();
+  await page.reload();
+  await page.getByText(/Connection interrupted/).waitFor();
+  await open();
+  blocked = false;
+  await click(page, "Resume");
+  await page
+    .getByText(/Activities · 2025|Athlete settings/)
+    .first()
+    .waitFor();
+  await click(page, "Pause");
+  await page.getByText(/Sync paused/).waitFor();
+  await page.reload();
+  await page.getByText(/Sync paused/).waitFor();
+  await open();
+  await click(page, "Resume");
+  await page.getByText(/Sync complete/).waitFor({ timeout: 18000 });
+  assert.equal(calls.filter((r) => r[1] === "2026-01-01").length, 1);
+  assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
+  await page.getByText(/3 activities ·/).waitFor();
+  const inspect = () =>
+    page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("trainlog:v2:intervals:test");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      try {
+        const all = (name) =>
+          new Promise((resolve) => {
+            const req = db.transaction(name).objectStore(name).getAll();
+            req.onsuccess = () => resolve(req.result);
+          });
+        return {
+          entries: await all("resources"),
+          rows: (await all("activityDays")).flatMap((d) => d.rows),
+        };
+      } finally {
+        db.close();
+      }
+    });
+  const saved = await inspect();
+  assert.equal(saved.entries.length, 14);
+  assert.doesNotMatch(JSON.stringify(saved), /discard-me|synthetic-personal/);
+  // Next day, two tabs share one index check and reuse unchanged streams.
+  const day = new Date(2026, 11, 24, 12);
+  await page.clock.setFixedTime(day);
+  const partner = await page.context().newPage();
+  await partner.clock.setFixedTime(day);
+  const priorIndex = calls.filter((r) => r[0] === "activities" && r[1] === "1900-01-01").length;
+  const check = page
+    .context()
+    .waitForEvent("response", (r) => r.url().includes("activity-pace-curves"));
+  await Promise.all([partner.goto(loopback), page.reload()]);
+  await check;
+  for (const tab of [partner, page]) await tab.getByText(/Sync complete/).waitFor();
+  assert.equal(
+    calls.filter((r) => r[0] === "activities" && r[1] === "1900-01-01").length,
+    priorIndex + 1,
+  );
+  assert.equal(calls.filter((r) => r[0] === "streams").length, 3);
+  await partner.close();
+  await open();
+  await page.getByLabel("Go to week").fill("2025-03-04");
+  await click(page, "Early ride");
+  await page.getByText(/182 W/).waitFor();
+  assert.equal(calls.filter((r) => r[0] === "old").length, 1);
+  await click(page, "Close details");
+  incomplete = true;
+  await click(page, "Resync all");
+  await page.getByText(/Incomplete response.*2025/).waitFor();
+  assert.equal((await inspect()).rows.length, 3);
+  incomplete = false;
+  denied = true;
+  rides = [rides[0], sample("old", "2026-05-04", "Moved and edited")];
+  await click(page, "Resync all");
+  await page.getByText(/Finished with unavailable data/).waitFor({ timeout: 18000 });
+  const latest = await inspect();
+  assert.equal(latest.rows.length, 2);
+  assert.ok(latest.rows.some((r) => r.name === "Moved and edited" && r.date === "2026-05-04"));
+  assert.ok(!latest.entries.some((e) => e.activity === "gone"));
+  await page.getByText(/No activities/).waitFor();
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.screenshot({ path: "test-results/history.png", fullPage: true });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click(page, "Free space");
+  await page.getByText(/Cleared cached details/).waitFor();
+  assert.ok(!(await inspect()).entries.some((e) => e.activity));
+  await click(page, "Disconnect");
+  await page.locator("#credential").waitFor();
+  await page.context().close();
+  console.log(
+    "Historical sync passed checkpoint recovery, moves, deletion, partial results and cache cleanup",
+  );
+}
 for (const folder of [pending, enabled]) {
   const script = await readFile(`${folder}/app.js`, "utf8");
   assert.doesNotMatch(
@@ -380,6 +558,7 @@ for (const folder of [pending, enabled]) {
 for (const engine of [chromium, firefox]) {
   const browser = await engine.launch();
   try {
+    await allHistory(browser);
     await recovery(browser);
     await recentHistory(browser);
     await keySignIn(browser, loopback);

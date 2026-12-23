@@ -2,7 +2,7 @@
 
 ## TrainLog V2 design
 
-[TrainLog V2](v2/README.md) has one application for local files, Docker and GitHub Pages. Connect locally with an API key. Hosted sign-in awaits OAuth approval. Both methods use the same read-only weekly dashboard. See [Phase 1 results](docs/v2/phase-1-results.md) for the browser checks and the cross-device settings race.
+[TrainLog V2](v2/README.md) has one application for local files, Docker and GitHub Pages. Visit [TrainLog on GitHub Pages](https://vip32.github.io/TrainLog/) for the latest download. Connect locally with an API key for historical sync. Hosted sign-in awaits OAuth approval. Both methods use the same read-only weekly dashboard. See [Phase 1 results](docs/v2/phase-1-results.md) for the browser checks and the cross-device settings race.
 
 The [architecture specification](docs/v2/architecture.md) records all 106 decisions. The [phased implementation plan](docs/v2/implementation-plan.md) covers migration, verification and rollback. The [feasibility checks](docs/v2/feasibility.md) track both sign-in methods and shared configuration across devices.
 

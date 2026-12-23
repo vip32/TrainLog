@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Connection, Problem, Snapshot } from "../application/connection";
 import { weekReport } from "../application/week";
 import { calendarWeek } from "../domain/calendarWeek";
+import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
 import { TrainingWeek } from "./TrainingWeek";
 
 function problemText(error: Problem) {
@@ -44,8 +45,10 @@ export function ConnectedWeek({
   const [leaving, setLeaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [usage, setUsage] = useState("");
+  const [detail, setDetail] = useState("");
   const active = data?.start === week.oldest ? data : null;
 
+  const focused = active?.activities.find((a) => a.id === detail);
   useEffect(() => {
     if (!expanded || leaving || !active) return;
     let cancelled = false;
@@ -245,9 +248,12 @@ export function ConnectedWeek({
         <p className="cache-info">
           {usage || "Checking storage…"}
           <small>
-            Estimate for activity summaries and coverage dates. Disconnect to clear this cache.
+            Estimated size of training data and coverage dates. Disconnect to clear this cache.
           </small>
         </p>
+      )}
+      {session.history && data && (
+        <HistoryPanel session={session} history={session.history} exit={exit} select={select} />
       )}
       {active?.warning && <p role="status">{active.warning}</p>}
       {busy && !active && <p role="status">Loading activities…</p>}
@@ -266,7 +272,22 @@ export function ConnectedWeek({
               Incomplete data · {active.skipped} unavailable. Totals include usable activities only.
             </p>
           )}
-          <TrainingWeek report={weekReport(active.activities)} />
+          <TrainingWeek
+            report={weekReport(active.activities)}
+            open={session.history ? setDetail : undefined}
+          />
+          {session.history && focused && (
+            <ActivityDetail
+              key={focused.id + active.checkedAt}
+              session={session}
+              history={session.history}
+              exit={exit}
+              id={focused.id}
+              date={week.days[focused.day] ?? week.oldest}
+              name={focused.name}
+              close={() => setDetail("")}
+            />
+          )}
         </>
       )}
     </main>

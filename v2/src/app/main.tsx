@@ -128,8 +128,9 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                   <input name="remember" type="checkbox" disabled={starting} /> Remember this device
                 </label>
                 <p className="hint">
-                  Save the verified key and activity summaries unencrypted in this browser. Leave
-                  unchecked to keep them in this tab only.
+                  Save the verified key and activities unencrypted in this browser. History sync
+                  also saves selected sensor, wellness, calendar and settings data. Leave unchecked
+                  to keep them in this tab only.
                 </p>
                 <button type="submit" className="primary" disabled={starting}>
                   Connect

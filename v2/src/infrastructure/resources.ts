@@ -1,0 +1,261 @@
+import { z } from "zod";
+import {
+  AccessDenied,
+  type ActivityAuth,
+  type Range,
+  ReadFailure,
+  request,
+  row,
+} from "./activities";
+
+const num = z.number().nullish(),
+  text = z.string().nullish(),
+  flag = z.boolean().nullish();
+const numbers = z.array(z.number().nullable()),
+  names = z.array(z.string()).nullish();
+const id = z.union([z.string().regex(/^[\w-]+$/), z.number().int()]).transform(String);
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}(T|$)/)
+  .refine((x) => z.iso.date().safeParse(x.slice(0, 10)).success);
+const indexed = z.object({
+  id,
+  start_date_local: date,
+  type: z.string().min(1),
+  icu_sync_date: text,
+});
+const sport = z.object({
+  id,
+  types: z.array(z.string()),
+  ftp: num,
+  indoor_ftp: num,
+  w_prime: num,
+  lthr: num,
+  max_hr: num,
+  threshold_pace: num,
+  power_zones: numbers.nullish(),
+  hr_zones: numbers.nullish(),
+  pace_zones: numbers.nullish(),
+  power_zone_names: names,
+  hr_zone_names: names,
+  pace_zone_names: names,
+});
+const wellness = z.object({
+  id: z.iso.date(),
+  ctl: num,
+  atl: num,
+  restingHR: num,
+  hrv: num,
+  sleepSecs: num,
+  fatigue: num,
+});
+const event = z.object({
+  id,
+  category: z.string().min(1),
+  type: text,
+  name: text,
+  description: text,
+  start_date_local: date,
+  end_date_local: date.nullish(),
+  for_week: flag,
+  load_target: num,
+  time_target: num,
+  distance_target: num,
+  icu_training_load: num,
+  moving_time: num,
+  distance: num,
+  updated: text,
+  athlete_cannot_edit: flag,
+  structure_read_only: flag,
+});
+const settings = z.object({
+  measurement_preference: text,
+  fahrenheit: flag,
+  timezone: text,
+  icu_form_as_percent: flag,
+});
+const detail = row.extend({
+  id,
+  start_date_local: date,
+  icu_intervals: z
+    .array(
+      z.object({
+        type: text,
+        start_index: num,
+        end_index: num,
+        moving_time: num,
+        average_watts: num,
+        average_heartrate: num,
+      }),
+    )
+    .nullish(),
+});
+const stream = z.object({ type: z.enum(["time", "watts", "heartrate"]), data: numbers });
+const curve = z.object({
+  id,
+  watts: numbers.nullish(),
+  times: numbers.nullish(),
+  secs: numbers.nullish(),
+  values: numbers.nullish(),
+});
+const axis = { power: [1, 5, 30, 60, 300, 1200, 3600], pace: [400, 1000, 1609, 3000, 5000, 10000] };
+const curves = z.object({
+  curves: z.array(curve),
+  secs: numbers.optional(),
+  distances: numbers.optional(),
+});
+const schemas = {
+  sports: z.array(sport),
+  wellness: z.array(wellness),
+  events: z.array(event),
+  seasons: z.array(event),
+  settings,
+  device: settings,
+  detail,
+  streams: z.array(stream),
+  power: curves,
+  pace: curves,
+};
+export type Kind = keyof typeof schemas;
+export type Resource<K extends Kind = Kind> = z.infer<(typeof schemas)[K]>;
+export type Entry = {
+  key: string;
+  kind: Kind;
+  range: Range;
+  activity?: string;
+  checkedAt: number;
+  bytes: number;
+  value: Resource;
+};
+export function parseResource<K extends Kind>(
+  kind: K,
+  input: unknown,
+  range: Range,
+  activity?: string,
+): Resource<K> {
+  const raw =
+    (kind === "pace" || kind === "power") && Array.isArray(input) ? { curves: input } : input;
+  const result = schemas[kind].safeParse(raw);
+  if (!result.success) throw new ReadFailure("malformed");
+  const data = result.data;
+  if (Array.isArray(data)) {
+    const keys = data.map((v) => ("id" in v ? v.id : v.type));
+    if (new Set(keys).size !== keys.length) throw new ReadFailure("partial");
+  }
+  if (kind === "detail" && (data as Resource<"detail">).id !== activity)
+    throw new ReadFailure("malformed");
+  if (
+    kind === "wellness" &&
+    (data as Resource<"wellness">).some((r) => r.id < range.oldest || r.id > range.newest)
+  )
+    throw new ReadFailure("partial");
+  if (
+    kind === "seasons" &&
+    (data as Resource<"seasons">).some((r) => r.category !== "SEASON_START")
+  )
+    throw new ReadFailure("partial");
+  if (kind === "power" || kind === "pace") {
+    const set = data as Resource<"power">;
+    const x = kind === "power" ? "secs" : "distances";
+    const steps = set[x] ?? (kind === "power" ? axis.power : axis.pace);
+    set[x] = steps;
+    if (
+      !steps.length ||
+      steps.some((n) => n === null || n <= 0) ||
+      set.curves.some(
+        (r) =>
+          (kind === "power" ? r.watts : (r.times ?? r.secs ?? r.values))?.length !== steps.length,
+      )
+    )
+      throw new ReadFailure("partial");
+  }
+  return data as Resource<K>;
+}
+export type IndexRow = z.infer<typeof indexed>;
+export async function readIndex(auth: ActivityAuth, range: Range, signal: AbortSignal) {
+  const raw = await request(
+    auth,
+    "/activities",
+    {
+      oldest: range.oldest,
+      newest: `${range.newest}T23:59:59`,
+      fields: Object.keys(indexed.shape).join(","),
+    },
+    signal,
+  );
+  const result = z.array(indexed).safeParse(raw);
+  if (!result.success) throw new ReadFailure(Array.isArray(raw) ? "partial" : "malformed");
+  const rows = result.data.sort((a, b) => a.id.localeCompare(b.id));
+  if (
+    rows.some(
+      (r, i) =>
+        rows[i - 1]?.id === r.id ||
+        r.start_date_local.slice(0, 10) < range.oldest ||
+        r.start_date_local.slice(0, 10) > range.newest,
+    )
+  )
+    throw new ReadFailure("partial");
+  return rows;
+}
+export async function readResource(
+  auth: ActivityAuth,
+  owner: string,
+  kind: Kind,
+  range: Range,
+  signal: AbortSignal,
+  activity?: string,
+): Promise<Entry> {
+  const route = {
+    settings: "",
+    device: "/settings/desktop",
+    sports: "/sport-settings",
+    wellness: "/wellness",
+    events: "/events",
+    seasons: "/events",
+    power: "/activity-power-curves",
+    pace: "/activity-pace-curves",
+    detail: "/detail",
+    streams: "/streams",
+  } as const;
+  let params: Record<string, string> = {};
+  switch (kind) {
+    case "events":
+    case "seasons":
+      params = { ...range, fields: Object.keys(event.shape).join(",") };
+      if (kind === "seasons") params.category = "SEASON_START";
+      break;
+    case "wellness":
+      params = { ...range, fields: Object.keys(wellness.shape).join(",") };
+      break;
+    case "power":
+    case "pace":
+      params = {
+        oldest: range.oldest,
+        newest: `${range.newest}T23:59:59`,
+        ...(kind === "pace"
+          ? { distances: axis.pace.join(","), gap: "false" }
+          : { secs: axis.power.join(",") }),
+      };
+      break;
+    case "detail":
+      params = { intervals: "true" };
+      break;
+    case "streams":
+      params = { types: "time,watts,heartrate", includeDefaults: "false" };
+      break;
+  }
+  const raw = await request(auth, route[kind], params, signal, activity);
+  if (kind === "settings" && z.object({ id: z.string() }).safeParse(raw).data?.id !== owner)
+    throw new AccessDenied();
+  const value = parseResource(kind, raw, range, activity);
+  const key = activity ? `${kind}:${activity}` : kind;
+  return {
+    key,
+    kind,
+    activity,
+    range,
+    checkedAt: Date.now(),
+    value,
+    bytes: new TextEncoder().encode(JSON.stringify(value)).length,
+  };
+}

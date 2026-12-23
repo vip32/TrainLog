@@ -12,7 +12,43 @@ export type Problem = {
   kind: "denied" | "offline" | "network" | "malformed" | "rate" | "server" | "partial";
   retryAt: number;
 };
+export type Policy = {
+  profile: "Minimal" | "Balanced" | "Complete" | "Custom";
+  year: number;
+  streams: boolean;
+};
+export type Progress = {
+  id: "history";
+  policy: Policy;
+  status: "running" | "paused" | "complete" | "error";
+  done: number;
+  total: number;
+  label: string;
+  signature: string;
+  checkedOn: string;
+  incremental: boolean;
+  unavailable: string[];
+  skipped: number;
+  retryAt: number;
+};
+export type Detail = {
+  distance?: number | null;
+  watts?: number | null;
+  heartRate?: number | null;
+  intervals?: number;
+  sensors: string[];
+  checkedAt: number;
+};
+export interface History {
+  status(): Promise<Progress | undefined>;
+  run(policy?: Policy): Promise<void>;
+  pause(): void;
+  trim(): Promise<void>;
+  detail(id: string, date: string, signal: AbortSignal): Promise<Detail>;
+  subscribe(fn: () => void): () => void;
+}
 export interface Connection {
+  readonly history?: History;
   usage(): Promise<{ days: number; activities: number; bytes: number }>;
   subscribe(week: CalendarWeek, signal: AbortSignal, notify: (data: Snapshot) => void): void;
   load(

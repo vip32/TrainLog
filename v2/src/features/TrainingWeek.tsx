@@ -30,7 +30,13 @@ export function Header({ label }: { label: string }) {
     </header>
   );
 }
-export function TrainingWeek({ report: w }: { report: WeekReport }) {
+export function TrainingWeek({
+  report: w,
+  open,
+}: {
+  report: WeekReport;
+  open?: (id: string) => void;
+}) {
   const max = Math.max(1, ...w.days);
   return (
     <>
@@ -76,7 +82,17 @@ export function TrainingWeek({ report: w }: { report: WeekReport }) {
               <li key={a.id}>
                 <span>{labels[a.day]}</span>
                 <div>
-                  {a.name}
+                  {open ? (
+                    <button
+                      className="cache-toggle activity-link"
+                      type="button"
+                      onClick={() => open(a.id)}
+                    >
+                      {a.name}
+                    </button>
+                  ) : (
+                    a.name
+                  )}
                   <small>{a.sport}</small>
                 </div>
                 <b>{time(a.minutes)}</b>
