@@ -1,6 +1,6 @@
 # TrainLog V2
 
-One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only dashboard. [V1](../README.md) remains available separately during migration. Both sign-in methods support full-history synchronization. Calendar mutations remain disabled.
+One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same dashboard. [V1](../README.md) remains available separately during migration. Both sign-in methods support full-history synchronization. Calendar saves are optional. See the [Phase 7 results and limitations](../docs/v2/phase-7-results.md).
 
 ## Build and run
 
@@ -22,11 +22,13 @@ The [TrainLog V2 workflow](../.github/workflows/trainlog-v2.yml) verifies pull r
 
 ## Sign in
 
-On a local file or private loopback host, enter a personal key from [Developer Settings](https://intervals.icu/settings) and choose **Connect**. Regenerate any exposed key. Keep it out of source, build settings, URLs and chat. A key may grant wider privileges than this read-only app uses.
+On a local file or private loopback host, enter a personal key from [Developer Settings](https://intervals.icu/settings) and choose **Connect**. Regenerate any exposed key. Keep it out of source, build settings, URLs and chat. A key may grant wider privileges than this app uses.
 
 Reloading forgets the key by default. **Remember this device** saves the verified key and athlete ID in local storage after a successful read and enables an athlete-specific Dexie cache in IndexedDB. These records are unencrypted. Use a trusted browser only. Only the current key and owner format can restore a session. Storage support on local files depends on browser policy. If storage or requests are blocked, use the loopback host. **Disconnect** removes the V2 key and its activity cache on this origin. V1 settings stay separate.
 
 On [GitHub Pages](https://vip32.github.io/TrainLog/), choose **Connect with Intervals.icu**. Client `2747` uses S256 PKCE. For full history, allow read access to activities, wellness, calendar and settings. Only `ACTIVITY:READ` is required. Declining optional access skips the corresponding requests. The [provider](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759?page=2) applies the latest permission choices across tokens for the same app and athlete, including other devices. Shared hosting uses OAuth only under the [API terms](https://www.intervals.icu/api-terms/).
+
+To enable saves, select **Allow calendar saves** before sign-in or under **Account → Settings → Shared settings**. Approve calendar access at the provider. The upgrade keeps the existing device consent and checks the athlete identity. You can continue with read access alone. A local personal key uses its own permissions. Do not disconnect just to enable writes, as disconnecting clears the training cache.
 
 Select **Remember me on this device** before connecting to keep both OAuth access and training data across reloads and restarts. On startup TrainLog checks activity access online before opening your data. A paused sync stays paused until you choose **Resume**. If the date or index changed, TrainLog checks coverage again and reuses valid details and streams. Disconnect removes the local sign-in and cache.
 
@@ -34,7 +36,7 @@ Select **Cache training data on this device** alone to sign in again each time w
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
-Overview starts on the current Monday–Sunday week. Choose Weekly, Fortnight or Monthly under **Account → Settings → Training period**. Use the banner to move between periods or select the calendar icon to enter a date. Activities opens the same period as a searchable, sortable list. Settings includes enabled sports, training period, first day of week, comparison days, independent distance and elevation units, temperature, theme, appearance and automatic refresh. The address retains these choices on reload. Shared preference writes remain disabled.
+Overview starts on the current Monday–Sunday week. Choose Weekly, Fortnight or Monthly under **Account → Settings → Training period**. Use the banner to move between periods or select the calendar icon to enter a date. Activities opens the same period as a searchable, sortable list. Settings includes enabled sports, training period, first day of week, comparison days, independent distance and elevation units, temperature, theme, appearance and automatic refresh. The address retains these choices on reload. Use **Review settings** to select changes and **Approve and save** to share them. Explicit choices in a link can override saved defaults. Use **Use saved settings** to restore the calendar values.
 
 Use **Account → Settings → Overview cards** to show, hide or reorder the six sections. Keep the link to restore this arrangement. **Inspect diagnostics** previews a small JSON report before download. This excludes credentials, activity names, identifiers and personal measurements. CSV exports contain personal data and stay on the device until you share them.
 
@@ -50,7 +52,9 @@ Use the header selector beside Sport to choose a calendar year or a training sea
 
 Use **Endurance** to inspect included and excluded activities and **Intensity** to compare native or grouped zones. Select a custom easy-time target or **Observe only**. See the [calculation rules and test evidence](../docs/v2/phase-3-6-results.md) for missing data, cutoffs and limitations.
 
-**Planning** shows native targets, optional phases, workouts and target progress. Native weeks stay Monday–Sunday. Partial weeks show an estimate and count only activities on the targeted dates in the matching sport. Preview a phase or weekly targets without saving. The draft disappears on close. Remote changes remain disabled pending safe concurrent updates.
+**Planning** shows native targets, optional phases, workouts and target progress. Native weeks stay Monday–Sunday. Partial weeks show an estimate and count only activities on the targeted dates in the matching sport. Use **Preview a plan** to stage weekly targets and an optional phase. Choose even, progressive, build and recovery, or manual weights. Review each proposed record and deselect unwanted weeks. Existing targets and overlapping phases are skipped. Create native season starts under **Seasons**. Edit or delete existing native records in the provider calendar.
+
+**Goals** supports creation, revision and archival. Each save for settings or a goal adds a separate note on **3 January 2000**. The notes are visible to calendar readers and may be exported. Do not delete the revision history or include secrets. A simultaneous edit to the same field needs review. Refresh and inspect the calendar before making another change after an uncertain result. Nothing is retried automatically.
 
 Fitness uses daily wellness readings across all sports. Select a range from 7 to 365 days and an end date. Inspect a day with the chart, keyboard or day controls to see its activities and change in fatigue. Form uses unrounded fitness minus fatigue. Missing readings leave gaps. Refreshing this view uses a separate window in the device cache so it cannot overwrite a full historical wellness sync.
 

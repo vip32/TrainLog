@@ -125,7 +125,10 @@ export function DisplayTools({
       </section>
       <section>
         <h2>Access and diagnostics</h2>
-        <p>Read only · {persistent ? "Device cache enabled" : "Temporary data in this tab"}</p>
+        <p>
+          {session.calendar.writable ? "Calendar saves enabled" : "Read only"} ·{" "}
+          {persistent ? "Device cache enabled" : "Temporary data in this tab"}
+        </p>
         <p>
           {disabled.length
             ? "Access not granted for " + disabled.join(", ") + "."

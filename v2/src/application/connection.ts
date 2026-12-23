@@ -4,6 +4,7 @@ import type { Reading } from "../domain/fitness";
 import type { Curves } from "../domain/performance";
 import type { Samples } from "../domain/sensors";
 import type { Activity } from "../domain/week";
+import type { CalendarPort } from "./shared";
 
 export type Snapshot = {
   activities: Activity[];
@@ -107,6 +108,7 @@ export interface History {
   subscribe(fn: () => void): () => void;
 }
 export interface Connection {
+  readonly calendar: CalendarPort;
   readonly history: History;
   usage(): Promise<{
     days: number;

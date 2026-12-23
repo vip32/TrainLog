@@ -7,6 +7,8 @@ import { skyline } from "./skyline";
 export const readScopes = ["ACTIVITY", "WELLNESS", "CALENDAR", "SETTINGS"] as const;
 export type ReadScope = (typeof readScopes)[number];
 export interface ActivityAuth {
+  requestCalendar?(): Promise<void>;
+  readonly calendarWrite?: boolean;
   readonly reads?: ReadonlySet<ReadScope>;
   readonly cacheHistory?: boolean;
   authorization(): string;

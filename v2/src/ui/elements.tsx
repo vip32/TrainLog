@@ -83,7 +83,15 @@ export function Modal({
     };
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={close} className={wide ? "wide" : ""}>
+    <dialog
+      ref={ref}
+      aria-labelledby={id}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      className={wide ? "wide" : ""}
+    >
       <div className="between dialog-title">
         <h2 id={id}>{title}</h2>
         <button

@@ -51,7 +51,20 @@ const wellness = z.object({
   sleepSecs: num,
   fatigue: num,
 });
-const event = z.object({
+export const event = z.object({
+  uid: text,
+  athlete_id: text,
+  created_by_id: text,
+  calendar_id: num,
+  shared_event_id: num,
+  plan_folder_id: num,
+  plan_workout_id: num,
+  plan_athlete_id: text,
+  plan_applied: text,
+  hide_from_athlete: flag,
+  training_availability: text,
+  max_training_time: num,
+  can_train_sports: names,
   id,
   category: z.string().min(1),
   type: text,
@@ -254,7 +267,12 @@ export async function readResource(
   switch (kind) {
     case "events":
     case "seasons":
-      params = { ...range, fields: Object.keys(event.shape).join(",") };
+      params = {
+        ...range,
+        fields: Object.keys(event.shape)
+          .filter((k) => !["athlete_id", "created_by_id", "uid"].includes(k))
+          .join(","),
+      };
       if (kind === "seasons") params.category = "SEASON_START";
       break;
     case "wellness":

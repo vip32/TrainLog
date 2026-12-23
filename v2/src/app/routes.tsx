@@ -64,7 +64,7 @@ function validateSearch(input: Record<string, unknown>): View {
   result.theme = themes.find((v) => v === input.theme);
   result.appearance = appearances.find((v) => v === input.appearance);
   if (sport === "Cycling" || sport === "Running") result.sport = sport;
-  if (period === "monthly" || period === "fortnight") result.period = period;
+  if (period === "weekly" || period === "monthly" || period === "fortnight") result.period = period;
   if (typeof first === "number" && Number.isInteger(first) && first >= 0 && first <= 6)
     result.first = first;
   if (

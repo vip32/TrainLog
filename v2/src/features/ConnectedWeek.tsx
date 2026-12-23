@@ -14,6 +14,7 @@ import type { Activity } from "../domain/week";
 import { Icon, Info, Modal } from "../ui/elements";
 import { ZoneStrip } from "./ActivityAnalysis";
 import { AnalysisPage } from "./AnalysisPage";
+import { SharedSettings, useShared } from "./CalendarReview";
 import { DisplayTools } from "./DisplayTools";
 import { Fitness } from "./Fitness";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
@@ -305,6 +306,7 @@ export function ConnectedWeek({
     open: setDetail,
     partial: !!active?.skipped || !!active?.warning || !!problem,
   };
+  const sharing = useShared(pageProps, () => refreshNow((id) => id + 1));
   const menu = useSeasonMenu(pageProps, (fitness ? through : selectedDate) ?? week.today);
   if (leaving)
     return (
@@ -524,8 +526,7 @@ export function ConnectedWeek({
             <section className="preferences">
               <h2>Display and calendar</h2>
               <p>
-                This link keeps your display and calendar choices. They don’t sync to other devices
-                yet.
+                Changes apply to this link. Review and save your defaults under Shared settings.
               </p>
               <div className="settings-grid">
                 {refreshChoice}
@@ -653,6 +654,14 @@ export function ConnectedWeek({
               persistent={active?.persistent}
             />
           )}
+          {page === "Settings" && <SharedSettings props={pageProps} sharing={sharing} />}
+          {page !== "Settings" &&
+            sharing.data &&
+            Object.keys(sharing.data.settings.conflicts).length > 0 && (
+              <p role="status">
+                Two devices changed the same setting. Review Shared settings in your account.
+              </p>
+            )}
           {active?.warning && <p role="status">{active.warning}</p>}
           {busy && !active && <p role="status">Loading activities…</p>}
           {changed && <p role="status">New activity data loaded.</p>}
@@ -694,7 +703,18 @@ export function ConnectedWeek({
               ) : page === "Insights" ? (
                 <Insights {...pageProps} native={menu.native} />
               ) : planning ? (
-                <Planning {...pageProps} />
+                <Planning
+                  inspect={() => insights("Recovery")}
+                  {...pageProps}
+                  sharing={sharing}
+                  seasons={menu.markers.value
+                    ?.map((e) => ({
+                      key: e.id,
+                      oldest: e.start_date_local.slice(0, 10),
+                      name: e.name ?? "Season",
+                    }))
+                    .sort((a, b) => b.oldest.localeCompare(a.oldest))}
+                />
               ) : fitness ? (
                 <Fitness
                   key={rangeKey}

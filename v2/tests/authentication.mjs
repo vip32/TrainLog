@@ -52,7 +52,10 @@ async function setup(browser, folder, base, profile) {
         const q = url.searchParams;
         assert.equal(q.get("client_id"), "2747");
         assert.equal(q.get("redirect_uri"), base);
-        assert.equal(q.get("scope"), allReads);
+        assert.equal(
+          q.get("scope"),
+          mock.askWrite ? allReads.replace("CALENDAR:READ", "CALENDAR:WRITE") : allReads,
+        );
         assert.equal(q.get("code_challenge_method"), "S256");
         challenge = q.get("code_challenge");
         const dest = `${base}?code=test&state=${q.get("state")}`;
@@ -97,7 +100,10 @@ async function setup(browser, folder, base, profile) {
       }
       if (url.pathname === "/api/v1/athlete/0/events" && url.searchParams.has("category")) {
         assert.equal(req.method(), "GET");
-        return route.fulfill({ headers, json: mock.markers ?? [] });
+        return route.fulfill({
+          headers,
+          json: url.searchParams.get("category") === "SEASON_START" ? (mock.markers ?? []) : [],
+        });
       }
       if (["/api/v1/athlete/0/wellness", "/api/v1/athlete/0/events"].includes(url.pathname)) {
         assert.equal(req.method(), "GET");
@@ -145,6 +151,147 @@ async function connect(page, remember) {
   await click(page, "Connect");
 }
 const loaded = (page) => page.getByText("Morning spin").waitFor();
+
+async function calendarSaves(browser) {
+  const entries = [];
+  const writes = [];
+  const grants = new Map();
+  async function device(write) {
+    const { page, mock } = await setup(browser, enabled, hosted);
+    mock.method = "oauth";
+    grants.set(page, mock);
+    mock.askWrite = write;
+    mock.grant = write ? allReads.replace("CALENDAR:READ", "CALENDAR:WRITE") : allReads;
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "authorization,content-type",
+      "access-control-allow-methods": "GET,POST,OPTIONS",
+    };
+    await page.context().route("https://intervals.icu/api/v1/athlete/0/events**", async (route) => {
+      const req = route.request(),
+        q = new URL(req.url()).searchParams;
+      if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers });
+      assert.equal(req.headers().authorization, "Bearer synthetic");
+      if (req.method() === "POST") {
+        assert.ok(mock.askWrite && mock.grant.includes("CALENDAR:WRITE"));
+        assert.equal(q.get("upsertOnUid"), "false");
+        const body = req.postDataJSON();
+        assert.equal(body.id, undefined);
+        const event = {
+          ...body,
+          id: entries.length + 1,
+          athlete_id: "test",
+          created_by_id: "test",
+        };
+        entries.push(event);
+        writes.push(body.category);
+        return route.fulfill({ headers, json: event });
+      }
+      assert.equal(req.method(), "GET");
+      const json = entries.filter(
+        (e) =>
+          (!q.get("category") || e.category === q.get("category")) &&
+          e.start_date_local >= q.get("oldest") &&
+          e.start_date_local.slice(0, 10) <= q.get("newest").slice(0, 10),
+      );
+      return route.fulfill({ headers, json });
+    });
+    await page.getByLabel("Allow calendar saves").setChecked(write);
+    await click(page, "Connect with Intervals.icu");
+    if (write) await loaded(page);
+    else await page.getByRole("button", { name: "Account", exact: true }).waitFor();
+    return page;
+  }
+  async function account(page, name) {
+    await click(page, "Account");
+    await page.getByRole("link", { name, exact: true }).click();
+  }
+  async function approve(page) {
+    await click(page, "Approve and save");
+    await page.getByText("Saved and verified in your calendar.").waitFor();
+    await click(page, "Done");
+  }
+  const pc = await device(true);
+  await account(pc, "Settings");
+  await pc
+    .getByRole("combobox", { name: "Training period", exact: true })
+    .selectOption("fortnight");
+  await click(pc, "Review settings");
+  await click(pc, "Cancel");
+  assert.equal(writes.length, 0);
+  await click(pc, "Review settings");
+  await approve(pc);
+  assert.equal(writes.length, 1);
+  await account(pc, "Planning");
+  await click(pc, "Add goal");
+  await pc.getByLabel("Objective", { exact: true }).fill("Ride 200 km");
+  await click(pc, "Review goal");
+  assert.equal(writes.length, 1);
+  await approve(pc);
+  await pc.getByText("Ride 200 km", { exact: true }).waitFor();
+  await pc.getByLabel("Season name").fill("Test season");
+  await pc.getByLabel("Season start", { exact: true }).fill("2026-10-01");
+  await click(pc, "Review season");
+  await approve(pc);
+  await click(pc, "Preview a plan");
+  await pc.getByLabel("First Monday").fill("2027-01-04");
+  await pc.getByLabel("Phase name (optional)").fill("Build");
+  await pc.getByLabel("Minutes per week").fill("180");
+  await pc.getByLabel("Weeks", { exact: true }).fill("3");
+  await pc.getByRole("combobox", { name: "Distribution", exact: true }).selectOption("Progressive");
+  await click(pc, "Review plan");
+  await pc.locator(".review-choice input").last().uncheck();
+  await approve(pc);
+  assert.deepEqual(writes, ["NOTE", "NOTE", "SEASON_START", "NOTE", "TARGET", "TARGET"]);
+  assert.equal(entries[3].end_date_local, "2027-01-25T00:00:00");
+  assert.ok(entries[4].time_target < entries[5].time_target);
+  const phone = await device(false);
+  await phone.setViewportSize({ width: 360, height: 800 });
+  await account(phone, "Settings");
+  await phone.waitForFunction(() => location.hash.includes("period=fortnight"));
+  await account(phone, "Planning");
+  await phone.getByText("Ride 200 km", { exact: true }).waitFor();
+  assert.ok(await phone.getByRole("button", { name: "Add goal" }).isDisabled());
+  await phone.getByText(/Season starts · 1/).waitFor();
+  assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await phone.screenshot({ path: "test-results/dashboard-planning7.png", fullPage: true });
+  await account(phone, "Settings");
+  const upgrade = grants.get(phone);
+  upgrade.askWrite = true;
+  upgrade.grant = allReads.replace("CALENDAR:READ", "CALENDAR:WRITE");
+  await click(phone, "Allow calendar saves");
+  await phone.getByText("Calendar saves enabled", { exact: false }).waitFor();
+  assert.ok(phone.url().includes("#/settings"));
+  assert.equal(entries.length, 6);
+  await account(pc, "Settings");
+  const theme = (p) => p.getByRole("combobox", { name: "Theme", exact: true });
+  const first = (p) => p.getByRole("combobox", { name: "First day of week", exact: true });
+  await theme(pc).selectOption("Ocean");
+  await first(phone).selectOption("0");
+  await click(pc, "Review settings");
+  await click(phone, "Review settings");
+  await approve(pc);
+  await approve(phone);
+  assert.equal(entries.length, 8);
+  await click(pc, "Refresh");
+  await click(phone, "Refresh");
+  await pc.waitForFunction(() => location.hash.includes("first=0"));
+  await phone.waitForFunction(() => location.hash.includes("theme=Ocean"));
+  await theme(pc).selectOption("Iris");
+  await theme(phone).selectOption("Ember");
+  await click(pc, "Review settings");
+  await click(phone, "Review settings");
+  await approve(pc);
+  await click(phone, "Approve and save");
+  await phone.getByText(/Calendar changes overlap/).waitFor();
+  assert.equal(entries.length, 9);
+  await click(phone, "Done");
+  await phone.context().close();
+  await pc.context().close();
+  console.log(
+    "Calendar approval, cancelled draft, settings, goals, seasons, selective batch and fresh read-only phone passed",
+  );
+}
 async function rememberedOAuth(engine) {
   const profile = await mkdtemp(resolve(tmpdir(), "trainlog-restart-"));
   let context;
@@ -1325,6 +1472,7 @@ for (const engine of [chromium, firefox]) {
   await rememberedOAuth(engine);
   const browser = await engine.launch();
   try {
+    await calendarSaves(browser);
     await dashboard(browser);
     await allHistory(browser, true);
     await allHistory(browser);

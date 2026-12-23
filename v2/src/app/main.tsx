@@ -38,12 +38,14 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
   const [message, setMessage] = useState(error);
   const [starting, setStarting] = useState(false);
   const [cacheHistory, setCacheHistory] = useState(false);
+  const [writeCalendar, allowWrites] = useState(false);
   const [remember, setRemember] = useState(false);
   const exit = useCallback(
     (expired: boolean, clearFailed: boolean) => {
       setSession(null);
       setCacheHistory(false);
       setRemember(false);
+      allowWrites(false);
       setMessage(
         clearFailed
           ? "Clear this site’s browser data to finish disconnecting."
@@ -71,7 +73,7 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
 
   return (
     <>
-      {!session && <Header label="Read only" />}
+      {!session && <Header label="Connect" />}
       {session ? (
         <Dashboard session={session} onExit={exit} />
       ) : (
@@ -103,6 +105,19 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                   />{" "}
                   Cache training data on this device
                 </label>
+                <label className="remember">
+                  <input
+                    type="checkbox"
+                    checked={writeCalendar}
+                    disabled={starting}
+                    onChange={(e) => allowWrites(e.target.checked)}
+                  />{" "}
+                  Allow calendar saves
+                </label>
+                <p className="hint">
+                  Optional. Save settings, goals and plans after review. Calendar entries can be
+                  visible to coaches and people you share with.
+                </p>
                 <p className="hint">
                   {remember
                     ? "Keep your sign-in, training data and sync progress across browser restarts. Only use this on a trusted device. Other apps on this site can use your sign-in and read the cache. Disconnect to remove both."
@@ -118,7 +133,7 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
                     setStarting(true);
                     setMessage("");
                     try {
-                      await oauth.start(cacheHistory, remember);
+                      await oauth.start(cacheHistory, remember, writeCalendar);
                     } catch {
                       setStarting(false);
                       setMessage("Sign-in could not start. Allow session storage and try again.");

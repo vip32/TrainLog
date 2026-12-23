@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Resource } from "./resources";
 
 // Transport-independent mapping for the approval and read-back boundary.
-// Deliberately no mutation transport in the read-only app.
+// Test contract for in-place operations. The live adapter only creates new entries.
 const stamp = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T00:00:00$/)

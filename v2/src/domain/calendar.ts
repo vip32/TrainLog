@@ -6,6 +6,19 @@ export const earlier = (a: string, b: string) => (a.localeCompare(b) <= 0 ? a : 
 export const later = (a: string, b: string) => (a.localeCompare(b) >= 0 ? a : b);
 export type Dates = { oldest: string; newest: string };
 export type CalendarEntry = {
+  uid?: string | null;
+  athlete_id?: string | null;
+  created_by_id?: string | null;
+  calendar_id?: number | null;
+  shared_event_id?: number | null;
+  plan_folder_id?: number | null;
+  plan_workout_id?: number | null;
+  plan_athlete_id?: string | null;
+  plan_applied?: string | null;
+  hide_from_athlete?: boolean | null;
+  training_availability?: string | null;
+  max_training_time?: number | null;
+  can_train_sports?: string[] | null;
   id: string;
   category: string;
   type?: string | null;
@@ -30,6 +43,7 @@ export const dateOf = (a: Activity) => a.start?.slice(0, 10) ?? "";
 export const within = (a: Activity, r: Dates) => dateOf(a) >= r.oldest && dateOf(a) <= r.newest;
 export function calendarItems(events: CalendarEntry[]) {
   return events
+    .filter((e) => e.category !== "NOTE" || !e.description?.includes("[TrainLog/"))
     .map((e) => {
       const start = e.start_date_local.slice(0, 10),
         end = e.end_date_local?.slice(0, 10);
@@ -70,8 +84,22 @@ export function calendarItems(events: CalendarEntry[]) {
         end: end && end > start ? shiftDay(end, -1) : e.for_week ? shiftDay(start, 6) : start,
         sport,
         phase,
+        objective: phase ? /^Objective: (.+)$/im.exec(text)?.[1] : undefined,
         easy,
-        locked: !!(e.athlete_cannot_edit || e.structure_read_only),
+        availability: e.training_availability,
+        limit: e.max_training_time,
+        sports: e.can_train_sports,
+        locked: !!(
+          e.athlete_cannot_edit ||
+          e.structure_read_only ||
+          e.plan_applied ||
+          e.plan_folder_id != null ||
+          e.plan_workout_id != null ||
+          e.plan_athlete_id ||
+          e.shared_event_id != null ||
+          e.calendar_id != null ||
+          e.hide_from_athlete
+        ),
         minutes:
           (phase
             ? suggested("seconds")
@@ -225,7 +253,10 @@ export function draftWeeks(
   return Array.from({ length: count }, (_, i) => {
     const date = shiftDay(start, i * 7);
     const existing = items.filter(
-      (e) => e.sport === sport && e.category === "TARGET" && weekStart(e.start) === date,
+      (e) =>
+        (e.sport === sport || e.sport === "All") &&
+        e.category === "TARGET" &&
+        weekStart(e.start) === date,
     );
     return {
       date,

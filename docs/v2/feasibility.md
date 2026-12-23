@@ -58,6 +58,8 @@ The local key flow needs no redirect. The unsuccessful HTTPS-to-file probe remai
 
 ## Gate B. Shared configuration
 
+**Phase 7 update** · [Revision notes and verified additions](phase-7-results.md) replace the single-note prototype below. The prototype still demonstrates the lost-update problem. It is excluded from the shipping save path. The append-only design passes synthetic races without conditional update support. Production round trips, ownership fields, moved or truncated records, rate limits and permission behavior still require an isolated live account.
+
 ### What is established
 
 The [public OpenAPI document](https://intervals.icu/api/v1/docs) exposes `NOTE`, `TARGET`, `SEASON_START`, race, plan and workout event categories. The event schema includes `id`, `uid`, `updated`, `description`, `external_id` and ownership-related fields. Field presence alone establishes neither writability nor uniqueness. The inspected device-class settings route exposes GET. Arbitrary application preferences cannot be assumed writable there.

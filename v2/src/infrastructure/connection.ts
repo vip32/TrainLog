@@ -10,12 +10,14 @@ import {
   toWeek,
 } from "./activities";
 import { ActivityCache, type Batch } from "./activityCache";
+import { calendarWriter } from "./calendarWriter";
 import { createHistory } from "./history";
 import { excludedResources } from "./resources";
 
 const MINUTE = 60000;
 type State = {
   cache: ActivityCache;
+  calendar?: Connection["calendar"];
   history?: History;
   owner?: string;
   stop: AbortController;
@@ -81,6 +83,16 @@ export function connection(auth: ActivityAuth): Connection {
     }
   }
   return {
+    get calendar() {
+      const state = current;
+      state.calendar ??= calendarWriter(
+        auth,
+        () => state.owner,
+        state.stop.signal,
+        (signal, fn) => synchronized(state, signal, () => attempt(state, signal, fn)),
+      );
+      return state.calendar;
+    },
     get history() {
       const state = current;
       state.history ??= createHistory(

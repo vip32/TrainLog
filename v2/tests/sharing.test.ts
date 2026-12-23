@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  type CalendarIO,
+  type Change,
+  emptyDoc,
+  type Fields,
+  noteText,
+  preferences,
+  preferenceView,
+  publish,
+  readShared,
+  recover,
+  revision,
+} from "../src/application/shared";
+import { available, spread } from "../src/domain/allocation";
+import { type CalendarEntry, calendarItems } from "../src/domain/calendar";
+
+const owner = "i700";
+const signal = new AbortController().signal;
+function store() {
+  const data: CalendarEntry[] = [];
+  let writes = 0;
+  const io: CalendarIO = {
+    owner,
+    list: async () => data.slice(),
+    create: async (body) => {
+      const id = String(++writes);
+      data.push({ ...body, id, athlete_id: owner, created_by_id: owner });
+      return id;
+    },
+  };
+  return { data, io };
+}
+const change = (values: Fields, doc = emptyDoc(), entity = "settings"): Change => ({
+  kind: "revision",
+  revision: revision(entity, doc, values, crypto.randomUUID()),
+});
+test("Two offline previews, independent fields, simultaneous creates, then clean device recovery", async () => {
+  const { data, io } = store();
+  const a = change({ first: "0" }),
+    b = change({ period: "fortnight" });
+  assert.equal(data.length, 0);
+  assert.deepEqual(await Promise.all([publish(io, [a], signal), publish(io, [b], signal)]), [
+    ["Verified"],
+    ["Verified"],
+  ]);
+  const snapshot = await readShared(io);
+  assert.deepEqual(recover([...data].reverse(), owner), snapshot);
+  assert.deepEqual(snapshot.settings.values, { first: "0", period: "fortnight" });
+  assert.equal(calendarItems(data).length, 0);
+  assert.deepEqual(await publish(io, [a], signal), ["Review changes"]);
+  assert.equal(data.length, 2);
+});
+test("A simultaneous edit to the same field stays visible, stale confirmation fails, explicit resolution converges", async () => {
+  const { data, io } = store();
+  await Promise.all(
+    ["weekly", "monthly"].map((period) => publish(io, [change({ period })], signal)),
+  );
+  const snapshot = (await readShared(io)).settings;
+  assert.deepEqual(snapshot.conflicts.period?.slice().sort(), ["monthly", "weekly"]);
+  assert.deepEqual(await publish(io, [change({ period: "weekly" })], signal), ["Review changes"]);
+  assert.equal(data.length, 2);
+  assert.deepEqual(await publish(io, [change({ period: "fortnight" }, snapshot)], signal), [
+    "Verified",
+  ]);
+  assert.deepEqual((await readShared(io)).settings.values, { period: "fortnight" });
+  assert.deepEqual((await readShared(io)).settings.conflicts, {});
+  assert.throws(() => recover(data.slice(1), owner));
+});
+test("Deleted, moved, malformed, protected and foreign notes cannot be silently replaced", async () => {
+  const { data, io } = store();
+  await publish(io, [change({ theme: "Ocean" })], signal);
+  const snapshot = (await readShared(io)).settings;
+  const edit = change({ theme: "Iris" }, snapshot);
+  const note = data.pop();
+  if (!note) throw Error();
+  assert.deepEqual(await publish(io, [edit], signal), ["Review changes"]);
+  assert.deepEqual(
+    recover([{ ...note, start_date_local: "2027-01-02" }], owner).settings,
+    snapshot,
+  );
+  for (const patch of [
+    { created_by_id: "other" },
+    { created_by_id: "coach" },
+    { calendar_id: 12 },
+    { shared_event_id: 7 },
+    { description: "[TrainLog/3] {}" },
+    { structure_read_only: true },
+    { description: "[TrainLog/2] {" },
+    { plan_workout_id: 2 },
+  ]) {
+    assert.throws(() => recover([{ ...note, ...patch }], owner));
+  }
+  assert.throws(() => recover([note], "wrong-owner"));
+  assert.throws(() => recover([note, note], owner));
+  assert.throws(() =>
+    noteText(revision("settings", emptyDoc(), { apiKey: "no" }, crypto.randomUUID()), owner),
+  );
+  const p = preferences({ period: "fortnight", enabled: "Running", theme: "Ocean", refresh: 0 });
+  assert.deepEqual(preferences(preferenceView(p)), p);
+});
+test("Goal changes preserve independent fields and support reviewed archival", async () => {
+  const { io } = store(),
+    key = crypto.randomUUID();
+  const goal = {
+    kind: "Performance",
+    priority: "A",
+    objective: "Sprint",
+    sport: "Cycling",
+    baseline: "500",
+    target: "650",
+    unit: "W",
+    deadline: "2027-05-01",
+    event: "",
+    archived: "no",
+  };
+  assert.deepEqual(await publish(io, [change(goal, emptyDoc(), key)], signal), ["Verified"]);
+  const doc = (await readShared(io)).goals[key];
+  await publish(io, [change({ priority: "B" }, doc, key)], signal);
+  await publish(io, [change({ target: "680" }, doc, key)], signal);
+  const next = (await readShared(io)).goals[key];
+  assert.deepEqual(next?.values, { ...goal, priority: "B", target: "680" });
+  assert.deepEqual(await publish(io, [change({ archived: "yes" }, next, key)], signal), [
+    "Verified",
+  ]);
+  assert.deepEqual(await publish(io, [change({ target: "700" }, next, key)], signal), [
+    "Review changes",
+  ]);
+});
+test("Lost response is read back exactly once. An interrupted batch stops without replay.", async () => {
+  const { io, data } = store(),
+    create = io.create;
+  io.create = async (b) => {
+    await create(b);
+    throw Error();
+  };
+  const season: Change = { kind: "season", name: "Base", date: "2027-01-01" };
+  const target: Change = {
+    kind: "target",
+    sport: "Cycling",
+    minutes: 60,
+    distance: 0,
+    load: 50,
+    date: "2027-01-04",
+  };
+  const phase: Change = {
+    kind: "phase",
+    name: "Build",
+    objective: "Tempo",
+    sport: "Cycling",
+    date: "2027-01-04",
+    end: "2027-01-24",
+  };
+  assert.deepEqual(await publish(io, [season, target, phase], signal), [
+    "Verified",
+    "Verified",
+    "Verified",
+  ]);
+  assert.deepEqual(await publish(io, [season, target], signal), ["Review changes", "Skipped"]);
+  assert.equal(data.length, 3);
+  assert.equal(data[1]?.time_target, 3600);
+  assert.equal(calendarItems(data).find((i) => i.phase)?.end, phase.end);
+  const uncertain = {
+    ...io,
+    create: async () => {
+      throw Error();
+    },
+  };
+  assert.deepEqual(
+    await publish(uncertain, [change({ first: "1" }), change({ refresh: "1" })], signal),
+    ["Unconfirmed", "Skipped"],
+  );
+  assert.deepEqual(
+    await publish(
+      {
+        ...io,
+        list: async () => {
+          throw Error();
+        },
+      },
+      [change({ first: "1" })],
+      signal,
+    ),
+    ["Not saved"],
+  );
+});
+test("Availability and period totals survive rounding and constrain new targets", async () => {
+  for (const mode of ["Even", "Progressive", "Build and recover", "Manual"] as const) {
+    const v = spread(353, 4, mode, 4, "2,3,4,1");
+    assert.equal(
+      v.reduce((a, b) => a + b),
+      353,
+    );
+    if (mode === "Build and recover") assert.ok(Number(v[3]) < Number(v[2]));
+  }
+  assert.throws(() => spread(100, 4, "Manual", 4, "1,1"));
+  const { io, data } = store();
+  data.push({
+    category: "NOTE",
+    start_date_local: "2027-01-04",
+    end_date_local: "2027-01-11",
+    id: "a",
+    can_train_sports: ["Run"],
+    max_training_time: 3600,
+    training_availability: "LIMITED",
+  });
+  assert.equal(available("2027-01-04", "Running", calendarItems(data)), 420);
+  assert.deepEqual(
+    await publish(
+      io,
+      [
+        {
+          kind: "target",
+          sport: "Cycling",
+          minutes: 60,
+          distance: 0,
+          load: 50,
+          date: "2027-01-04",
+        },
+      ],
+      signal,
+    ),
+    ["Review changes"],
+  );
+});
+test("Delayed native duplicates and protected records cannot be reported as a clean batch", async () => {
+  const { data, io } = store();
+  const season: Change = { kind: "season", name: "Base", date: "2027-01-01" };
+  const create = io.create;
+  io.create = async (b) => {
+    const id = await create(b);
+    data.push({
+      ...b,
+      id: "100",
+      uid: "remote",
+      athlete_id: owner,
+      created_by_id: "coach",
+      athlete_cannot_edit: true,
+    });
+    return id;
+  };
+  assert.deepEqual(await publish(io, [season, change({ period: "weekly" })], signal), [
+    "Review changes",
+    "Skipped",
+  ]);
+  assert.equal(data.length, 2);
+  assert.deepEqual(await publish(io, [season], signal), ["Review changes"]);
+  assert.equal(data.length, 2);
+});
+test("A proposal with intensity uses native dates and preserves the goal for the whole phase", async () => {
+  const { data, io } = store();
+  const phase: Change = {
+    kind: "phase",
+    sport: "Running",
+    date: "2027-01-04",
+    end: "2027-01-31",
+    easy: 80,
+    name: "Build",
+    objective: "Consistency",
+  };
+  assert.deepEqual(await publish(io, [phase], signal), ["Verified"]);
+  const result = calendarItems(data)[0];
+  assert.equal(result?.objective, "Consistency");
+  assert.equal(result?.easy.hr, 80);
+  assert.equal(result?.end, "2027-01-31");
+  assert.equal(result?.sport, "Running");
+});

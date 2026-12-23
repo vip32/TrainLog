@@ -110,6 +110,15 @@ check(sources);
 // Phase 1 contains synthetic in-source fixtures only. Reject data dumps
 // and common identifying fields before a test or a build can consume them.
 function checkFixture(path, text) {
+  // The event schema and synthetic owner checks exercise the provider's ownership field.
+  // Keep the rejection for literal athlete IDs and all other fixtures.
+  const allowedOwner = {
+    "resources.ts": "text",
+    "sharing.test.ts": "owner",
+    "authentication.mjs": '"test"',
+  }[path];
+  if (allowedOwner)
+    text = text.replaceAll("athlete_id: " + allowedOwner + ",", "athleteId: " + allowedOwner + ",");
   if (
     !/\.(tsx?|mjs|css|html)$/.test(path) ||
     /\b(?:i\d{7,}|ghp_\w+|github_pat_\w+)\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:latitude|longitude|start_latlng|athlete_id)\b["']?\s*:|[a-z]:[\\/]Users[\\/]|\bBearer\s+[\w.-]{16,}/i.test(
@@ -119,6 +128,7 @@ function checkFixture(path, text) {
     throw Error(`Unexpected fixture or possible personal data in ${path}`);
 }
 assert.throws(() => checkFixture("sample.ts", "person@example.invalid"), /personal data/);
+assert.throws(() => checkFixture("authentication.mjs", 'athlete_id: "i123",'), /personal data/);
 assert.throws(() => checkFixture("ride.fit", ""), /Unexpected fixture/);
 for (const dir of ["src", "tests"]) {
   for (const path of readdirSync(dir, { recursive: true, withFileTypes: true })) {

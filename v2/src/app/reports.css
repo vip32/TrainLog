@@ -801,3 +801,41 @@
 .overview-bars button:focus-visible {
   outline: 2px solid var(--accent);
 }
+.review-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  margin-block: 0.6rem;
+  font-weight: normal;
+}
+.review-choice input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.review-choice span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.review-choice small {
+  display: block;
+  white-space: pre-line;
+  line-height: 1.65;
+}
+.plan-row:has(.review-choice) {
+  flex-wrap: wrap;
+}
+.plan-row .review-choice {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.dashboard section details + .report-actions,
+dialog .report-actions,
+.settings-grid + button {
+  margin-top: 1rem;
+}
+.dashboard .report-grid section:has(.settings-grid) .settings-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}

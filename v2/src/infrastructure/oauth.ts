@@ -11,7 +11,9 @@ const transaction = z.strictObject({
   issuer: z.string(),
   started: z.number(),
   cacheHistory: z.boolean(),
-  remember: z.boolean().default(false),
+  remember: z.boolean(),
+  upgradeOwner: athleteId.nullable(),
+  returnHash: z.string().max(4096),
 });
 const grant = z.object({
   token_type: z.literal("Bearer"),
@@ -39,6 +41,7 @@ export class PublicClient implements ActivityAuth {
   private get target() {
     return JSON.stringify([this.issuer, this.client, this.redirect]);
   }
+  calendarWrite = false;
   reads = new Set<ReadScope>();
   cacheHistory = false;
   private channel?: BroadcastChannel;
@@ -46,7 +49,10 @@ export class PublicClient implements ActivityAuth {
     const channel = this.channel;
     if (!channel) return;
     channel.onmessage = ({ data }) => {
-      if (data === "disconnect" || (data?.grant && data.grant !== [...this.reads].join(","))) {
+      if (
+        data === "disconnect" ||
+        (data?.grant && data.grant !== [...this.reads, this.calendarWrite].join(","))
+      ) {
         this.reset();
         changed();
       }
@@ -73,9 +79,18 @@ export class PublicClient implements ActivityAuth {
     )
       throw Error("Unsupported callback");
   }
-  async start(cacheHistory = false, remember = false) {
+  async requestCalendar() {
+    if (!this.athleteId) throw Error("Sign in required");
+    await this.start(this.cacheHistory, !!this.savedVersion, true, this.athleteId);
+  }
+  async start(
+    cacheHistory = false,
+    remember = false,
+    writeCalendar = false,
+    upgradeOwner: string | null = null,
+  ) {
     this.checkTarget();
-    this.reset();
+    if (!upgradeOwner) this.reset();
     const state = nonce(),
       verifier = nonce();
     const challenge = encode(
@@ -86,6 +101,11 @@ export class PublicClient implements ActivityAuth {
       JSON.stringify({
         state,
         verifier,
+        upgradeOwner,
+        returnHash:
+          upgradeOwner && location.hash.startsWith("#/settings")
+            ? location.hash.slice(0, 4096)
+            : "",
         started: Date.now(),
         cacheHistory: cacheHistory || remember,
         remember,
@@ -97,7 +117,11 @@ export class PublicClient implements ActivityAuth {
     const params = new URLSearchParams({
       client_id: this.client,
       redirect_uri: this.redirect,
-      scope: readScopes.map((scope) => `${scope}:READ`).join(","),
+      scope: readScopes
+        .map((scope) =>
+          scope === "CALENDAR" && writeCalendar ? "CALENDAR:WRITE" : `${scope}:READ`,
+        )
+        .join(","),
       state,
       code_challenge: challenge,
       code_challenge_method: "S256",
@@ -142,7 +166,10 @@ export class PublicClient implements ActivityAuth {
     if (!response.ok) throw Error("Exchange failed");
     const data = grant.parse(await response.json());
     if (generation !== this.generation) throw Error("Session changed");
+    if (tx.upgradeOwner && data.athlete.id !== tx.upgradeOwner) throw Error("Different athlete");
     this.activate(data, tx.cacheHistory);
+    if (tx.upgradeOwner && tx.returnHash.startsWith("#/settings"))
+      history.replaceState(null, "", location.pathname + tx.returnHash);
     if (tx.remember) {
       try {
         this.savedVersion = await saveSession(this.target, JSON.stringify(data));
@@ -169,11 +196,12 @@ export class PublicClient implements ActivityAuth {
       readScopes.filter((scope) => granted.has(`${scope}:READ`) || granted.has(`${scope}:WRITE`)),
     );
     if (!reads.has("ACTIVITY")) throw Error("Permission required");
+    this.calendarWrite = granted.has("CALENDAR:WRITE");
     this.reads = reads;
     this.cacheHistory = cacheHistory;
     if (typeof BroadcastChannel !== "undefined") {
       this.channel = new BroadcastChannel(`trainlog:v2:oauth:${data.athlete.id}`);
-      this.channel.postMessage({ grant: [...reads].join(",") });
+      this.channel.postMessage({ grant: [...reads, this.calendarWrite].join(",") });
     }
     this.token = data.access_token;
     this.athleteId = data.athlete.id;
@@ -191,6 +219,7 @@ export class PublicClient implements ActivityAuth {
   private reset() {
     this.channel?.close();
     this.channel = undefined;
+    this.calendarWrite = false;
     this.reads.clear();
     this.cacheHistory = false;
     this.generation++;

@@ -14,6 +14,7 @@ export function allowsLocalKey() {
 }
 
 export class LocalKey implements ActivityAuth {
+  readonly calendarWrite = true;
   #key = "";
   #remember = false;
   #saved = "";

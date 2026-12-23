@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { available, type Pattern, patterns, spread } from "../domain/allocation";
 import {
   attainment,
   type CalendarItem,
@@ -8,7 +9,12 @@ import {
   weekStart,
 } from "../domain/calendar";
 import { shiftDay } from "../domain/fitness";
+import type { Season } from "../domain/performance";
+import { trainingReport } from "../domain/training";
 import { display, duration, Info, Modal } from "../ui/elements";
+import { type Proposal, Review, type Sharing } from "./CalendarReview";
+import { Guidance } from "./Guidance";
+import { Goals, Seasons } from "./PlanningTools";
 import { bounds, fullDay, Notice, type PageProps, useRead } from "./reporting";
 import { distance } from "./units";
 export function useCalendar(props: PageProps) {
@@ -27,11 +33,17 @@ export function useCalendar(props: PageProps) {
   );
   return { ...result, items };
 }
-export function Planning(props: PageProps) {
+export function Planning(
+  props: PageProps & {
+    inspect: () => void;
+    sharing: Sharing;
+    seasons?: Pick<Season, "key" | "oldest" | "name">[];
+  },
+) {
   const { week, view, activities, partial } = props;
   const cal = useCalendar(props);
   const mi = view.units === "mi";
-  const [draft, setDraft] = useState(false);
+  const [draft, setDraft] = useState("");
   const weeks = planWeeks(week, cal.items, activities, view.sport ?? "All");
   const active = cal.items.filter((e) => e.start <= week.newest && e.end >= week.oldest);
   const phases = cal.items.filter((e) => e.phase && e.end >= week.oldest);
@@ -39,6 +51,24 @@ export function Planning(props: PageProps) {
     (e) =>
       ["WORKOUT", "RACE_A", "RACE_B", "RACE_C", "PLAN", "RACE"].includes(e.category) && !e.phase,
   );
+  const races = cal.items.filter((e) => e.category.startsWith("RACE"));
+  const exceptions = active.filter((e) => e.availability || e.limit || e.sports?.length);
+  const observed = trainingReport(activities, view.sport ?? "All", week.days.length);
+  const scheduled = events.filter((e) => e.category === "WORKOUT");
+  const unavailable = active.filter((e) => e.availability === "UNAVAILABLE");
+  const exceptionsWithActivity = activities.filter((a) =>
+    unavailable.some(
+      (e) => a.start && a.start.slice(0, 10) >= e.start && a.start.slice(0, 10) <= e.end,
+    ),
+  );
+  const reference = phases.filter(
+    (e) =>
+      e.start <= week.oldest &&
+      e.end >= week.newest &&
+      e.easy.hr &&
+      (e.sport === "All" || e.sport === view.sport),
+  );
+  const completed = scheduled.filter((e) => activities.some((a) => a.paired === e.id));
   const targets = weeks.flatMap((w) => w.targets);
   const goals = (e: CalendarItem) =>
     [
@@ -53,8 +83,11 @@ export function Planning(props: PageProps) {
     <>
       <div className="between report-top">
         <strong>{week.label}</strong>
-        <span className="pill">Read only</span>
+        <span className="pill">
+          {props.sharing.writable ? "Review before saving" : "Read only"}
+        </span>
       </div>
+      {!props.sharing.writable && <p>Reconnect with Allow calendar saves to add entries.</p>}
       <Notice source={cal} name="calendar entries" />
       {cal.value && (
         <>
@@ -67,7 +100,7 @@ export function Planning(props: PageProps) {
                   Weekly values on a phase are guidance and do not create targets.
                 </Info>
               </h2>
-              <button type="button" onClick={() => setDraft(true)}>
+              <button type="button" onClick={() => setDraft(weekStart(week.oldest))}>
                 Preview a plan
               </button>
             </div>
@@ -76,6 +109,7 @@ export function Planning(props: PageProps) {
                 <div className="plan-row" key={e.id}>
                   <div>
                     <strong>{e.phase}</strong>
+                    {e.objective && <small>{e.objective}</small>}
                     <small>
                       {bounds(e.start, e.end)} · {e.sport === "All" ? "All sports" : e.sport}
                     </small>
@@ -215,23 +249,98 @@ export function Planning(props: PageProps) {
               )}
             </section>
           </div>
-          {draft && <Preview props={props} close={() => setDraft(false)} />}
+          <div className="report-grid">
+            <Goals sharing={props.sharing} races={races} run={view.sport === "Running"} />
+            {props.seasons ? (
+              <Seasons seasons={props.seasons} initial={week.oldest} sharing={props.sharing} />
+            ) : (
+              <section>
+                <h2>Seasons</h2>
+                <p>Season starts unavailable. Refresh to check access.</p>
+              </section>
+            )}
+          </div>
+          <section>
+            <h2>Plan review</h2>
+            <p>
+              {completed.length} of {scheduled.length} scheduled workouts linked ·{" "}
+              {duration(scheduled.reduce((n, e) => n + e.minutes, 0))} planned ·{" "}
+              {duration(observed.minutes)} recorded
+            </p>
+            <p>
+              Heart rate Z1–Z2 · {display(observed.heartRate.easyPercent, "%", 1)} of measured time
+              · {display(observed.heartRate.coverage, "%", 1)} coverage. Individual workout steps
+              are unavailable.
+            </p>
+            {reference.length === 1 && (
+              <p>Phase target · {reference[0]?.easy.hr}% easy HR. Only measured time counts.</p>
+            )}
+            {unavailable.length > 0 && (
+              <p>Training on unavailable dates · {exceptionsWithActivity.length} activities</p>
+            )}
+            {exceptionsWithActivity.map((a) => (
+              <button
+                type="button"
+                className="text-button"
+                key={a.id}
+                onClick={() => props.open(a)}
+              >
+                {a.name}
+              </button>
+            ))}
+            {exceptions.map((e) => (
+              <div key={e.id} className="plan-row">
+                <b>{e.start}</b>
+                <span>
+                  {e.availability} {e.limit != null ? duration(e.limit / 60) : ""}{" "}
+                  {e.sports?.join(", ")}
+                </span>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setDraft(shiftDay(weekStart(week.newest), 7))}
+            >
+              Propose next targets
+            </button>
+            <p>
+              Edit or remove existing phases, weekly targets and seasons in your calendar. Refresh
+              here to see changes.
+            </p>
+          </section>
+          <Guidance props={props} inspect={props.inspect} />
+          {draft && <Preview initial={draft} props={props} close={() => setDraft("")} />}
         </>
       )}
     </>
   );
 }
-function Preview({ props, close }: { props: PageProps; close: () => void }) {
+function Preview({
+  props,
+  close,
+  initial,
+}: {
+  initial: string;
+  props: PageProps & { sharing: Sharing };
+  close: () => void;
+}) {
   const mi = props.view.units === "mi";
   const [sport, choose] = useState<"Cycling" | "Running">(
     props.view.sport === "Running" ? "Running" : (props.view.enabled ?? "Cycling"),
   );
-  const [start, date] = useState(weekStart(props.week.oldest));
+  const [start, date] = useState(initial);
+  const [easy, setEasy] = useState(0);
   const [count, weeks] = useState(1);
   const [phase, label] = useState("");
   const [minutes, time] = useState(0),
     [distanceValue, km] = useState(0),
     [load, points] = useState(0);
+  const [pattern, distribute] = useState<Pattern>("Even");
+  const [manual, weights] = useState("");
+  const [cycle, setCycle] = useState(4);
+  const [objective, describe] = useState("");
+  const [proposal, preview] = useState<Proposal[]>();
   let error = "",
     dates: string[] = [];
   const values = { minutes, load, distance: Math.round(distanceValue * (mi ? 1609.344 : 1000)) };
@@ -251,10 +360,67 @@ function Preview({ props, close }: { props: PageProps; close: () => void }) {
     ),
   );
   const events = calendarItems(live.value ?? []);
+  const overlap = events.some(
+    (e) => e.phase && e.end >= start && e.start <= end && (e.sport === "All" || e.sport === sport),
+  );
   const rows = error || phaseOnly ? [] : draftWeeks(start, count, values, events, sport);
+  const proposed: Proposal[] = [];
+  if (phase.trim() && (!Number.isInteger(easy) || easy < 0 || easy > 100))
+    error = "Choose an easy share from 1 to 100% or leave blank.";
+  if (phase.trim() && !overlap)
+    proposed.push({
+      label: "Phase · " + phase.trim(),
+      detail:
+        bounds(start, end) +
+        " · " +
+        sport +
+        " · " +
+        objective +
+        (easy ? " · HR Z1–2 " + easy + "%" : ""),
+      change: {
+        kind: "phase",
+        name: phase.trim(),
+        date: start,
+        end,
+        sport,
+        objective,
+        easy: easy || undefined,
+      },
+    });
+  if (rows.length)
+    try {
+      for (const key of ["minutes", "distance", "load"] as const) {
+        const amounts = spread(values[key] * count, count, pattern, cycle, manual);
+        rows.forEach((row, i) => {
+          row[key] = amounts[i] ?? 0;
+        });
+      }
+      for (const row of rows) {
+        const { minutes, distance: metres, load, date } = row;
+        if (row.action !== "Proposed" || (!minutes && !metres && !load)) continue;
+        if (minutes > 10080 || metres > 1e9 || load > 1e9)
+          throw Error("A weekly allocation exceeds the target limits.");
+        if (!available(date, sport, events) || available(date, sport, events) < minutes)
+          throw Error(
+            "Insufficient availability in the week of " + date + ". Adjust time or distribution.",
+          );
+        proposed.push({
+          label: "Weekly target · " + date,
+          detail: [sport, duration(minutes), distance(metres, mi), load + " load"].join(" · "),
+          change: { kind: "target", sport, date, minutes, distance: metres, load },
+        });
+      }
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  const targets = proposed.flatMap((p) => (p.change.kind === "target" ? [p.change] : []));
+
   return (
     <Modal title="Preview a plan" close={close} wide>
-      <p>This draft stays in this dialog. Nothing will be saved or sent to your calendar.</p>
+      <p>
+        Enter weekly averages. Review the distribution before saving. Existing targets and
+        overlapping phases will be skipped.
+      </p>
       <div className="settings-grid">
         <label>
           Sport
@@ -268,8 +434,36 @@ function Preview({ props, close }: { props: PageProps; close: () => void }) {
         </label>
         <label>
           Phase name (optional)
-          <input maxLength={60} value={phase} onChange={(e) => label(e.target.value)} />
+          <input
+            list="phase-names"
+            maxLength={60}
+            value={phase}
+            onChange={(e) => label(e.target.value)}
+          />
         </label>
+        <datalist id="phase-names">
+          {["Base", "Build", "Peak", "Taper", "Recovery", "Transition"].map((name) => (
+            <option key={name} value={name} />
+          ))}
+        </datalist>
+        {phase.trim() && (
+          <label>
+            Phase objective
+            <input maxLength={160} value={objective} onChange={(e) => describe(e.target.value)} />
+          </label>
+        )}
+        {phase.trim() && (
+          <label>
+            Easy heart rate time (%)
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={easy || ""}
+              onChange={(e) => setEasy(Number(e.target.value))}
+            />
+          </label>
+        )}
         <label>
           First Monday
           <input type="date" value={start} onChange={(e) => date(e.target.value)} />
@@ -311,6 +505,36 @@ function Preview({ props, close }: { props: PageProps; close: () => void }) {
             onChange={(e) => points(Number(e.target.value))}
           />
         </label>
+        <label>
+          Distribution
+          <select value={pattern} onChange={(e) => distribute(e.target.value as Pattern)}>
+            {patterns.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+        </label>
+        {pattern === "Manual" && (
+          <label>
+            Weekly weights
+            <input
+              placeholder="1, 2, 2, 1"
+              value={manual}
+              onChange={(e) => weights(e.target.value)}
+            />
+          </label>
+        )}
+        {pattern === "Build and recover" && (
+          <label>
+            Recovery every (weeks)
+            <input
+              type="number"
+              min={2}
+              max={8}
+              value={cycle || ""}
+              onChange={(e) => setCycle(Number(e.target.value))}
+            />
+          </label>
+        )}
       </div>
       {error ? (
         <p role="status">{error}</p>
@@ -348,6 +572,42 @@ function Preview({ props, close }: { props: PageProps; close: () => void }) {
             </>
           )}
         </>
+      )}
+      {!error && live.value && targets.length > 0 && (
+        <p>
+          Proposed totals · {duration(targets.reduce((n, t) => n + t.minutes, 0))} ·{" "}
+          {distance(
+            targets.reduce((n, t) => n + t.distance, 0),
+            mi,
+          )}{" "}
+          · {targets.reduce((n, t) => n + t.load, 0)} load
+        </p>
+      )}
+      {props.sharing.writable ? (
+        <button
+          type="button"
+          disabled={
+            !!error ||
+            !proposed.length ||
+            !live.value ||
+            live.failed ||
+            live.partial ||
+            live.stale ||
+            live.pending
+          }
+          onClick={() => preview(proposed)}
+        >
+          Review plan
+        </button>
+      ) : (
+        <p>Preview only · Calendar write access is off.</p>
+      )}
+      {proposal && (
+        <Review
+          rows={proposal}
+          sharing={props.sharing}
+          close={(saved) => (saved ? close() : preview(undefined))}
+        />
       )}
     </Modal>
   );
