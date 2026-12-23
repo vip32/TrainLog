@@ -36,6 +36,28 @@ const change = (values: Fields, doc = emptyDoc(), entity = "settings"): Change =
   kind: "revision",
   revision: revision(entity, doc, values, crypto.randomUUID()),
 });
+test("A personal calendar note with a provider-assigned UID verifies and restores all settings", async () => {
+  const { data, io } = store();
+  const create = io.create;
+  io.create = (entry) => create({ ...entry, calendar_id: 1, uid: crypto.randomUUID() });
+  const values = preferences({ appearance: "Dark" });
+  assert.deepEqual(await publish(io, [change(values)], signal), ["Verified"]);
+  const saved = (await readShared(io)).settings;
+  assert.deepEqual(saved.values, values);
+  assert.equal(preferenceView(saved.values).appearance, "Dark");
+  const note = data[0];
+  assert.ok(note);
+  assert.throws(() => recover([note], "other"));
+  for (const patch of [
+    { calendar_id: 2 },
+    { created_by_id: null },
+    { created_by_id: "coach" },
+    { shared_event_id: 123 },
+    { athlete_cannot_edit: true },
+  ]) {
+    assert.throws(() => recover([{ ...note, ...patch }], owner));
+  }
+});
 test("Two offline previews, independent fields, simultaneous creates, then clean device recovery", async () => {
   const { data, io } = store();
   const a = change({ first: "0" }),

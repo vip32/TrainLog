@@ -142,7 +142,10 @@ export function protectedEntry(e: CalendarEntry) {
     e.plan_folder_id != null ||
     e.plan_workout_id != null ||
     e.plan_athlete_id ||
-    e.calendar_id != null ||
+    // The provider assigns calendar 1 to personal creates. Accept it only
+    // with an explicit creator matching the athlete. Callers verify the owner.
+    (e.calendar_id != null &&
+      (e.calendar_id !== 1 || !e.created_by_id || e.created_by_id !== e.athlete_id)) ||
     e.hide_from_athlete
   );
 }

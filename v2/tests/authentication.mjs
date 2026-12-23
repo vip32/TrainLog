@@ -180,6 +180,8 @@ async function calendarSaves(browser) {
         const event = {
           ...body,
           id: entries.length + 1,
+          calendar_id: 1,
+          uid: crypto.randomUUID(),
           athlete_id: "test",
           created_by_id: "test",
         };
