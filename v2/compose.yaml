@@ -1,0 +1,15 @@
+name: trainlog-v2
+services:
+  trainlog:
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    ports:
+      - "127.0.0.1:8765:8080"
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

@@ -2,11 +2,11 @@
 
 [Architecture](architecture.md) · [Implementation plan](implementation-plan.md)
 
-**Decision status** · Both gates are open. This document distinguishes public evidence from tests that require a registered application, isolated browsers and an authorized test athlete. No credentials were used, OAuth grants changed or calendar records created for this review.
+**Decision status** · Both gates are open. The [Phase 1 evidence](phase-1-results.md) records synthetic browser and calendar results. No real credentials were used, OAuth grants changed or calendar records created for this review.
 
 | Gate | Decision affected | Evidence available | Evidence still needed |
 |---|---|---|---|
-| A · Direct HTML and OAuth | Q4, Q11, Q22, Q32, Q68–Q74 | Public-client flow documented. Anonymous OPTIONS responses inspected. | Registered end-to-end sign-in, callback, token exchange and authorized reads on each target, including raw files. |
+| A · Authentication | Q4, Q11, Q22, Q32, Q68–Q74 | Public client registered with approval pending. Single-app key and PKCE flows tested against fixtures. | Verify an actual read and local disconnect on each target. OAuth also needs an approved callback, token exchange and revocation test. |
 | B · Shared configuration | Q44, Q56–Q59, Q72–Q73, Q82, Q89 | Calendar schema and V1 event writer reviewed. No documented conditional update found on single-event PUT. | Provider acceptance of this use, independent discovery, round trip, conflicting writes, recovery and cleanup. |
 
 Both checks start in P1. Use a disposable test account or explicitly authorized test records. Keep real credentials, callback URLs with query strings, raw account data and screenshots of private calendars out of test reports. CI uses fixtures. A live test runs separately with deliberate authorization.
@@ -17,25 +17,26 @@ Both checks start in P1. Use a disposable test account or explicitly authorized 
 
 The [official OAuth guide](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759) documents registered public clients using authorization code with S256 PKCE without a shared secret. Public clients must register redirect addresses. A registered loopback redirect permits a variable port. A local file cannot itself listen on that port. Direct file callbacks are unconfirmed.
 
-The [API terms](https://www.intervals.icu/api-terms/) require OAuth or an approved alternative for multi-user applications. They also cover registration, disclosure, revocation, source restrictions and onward processing. Do not copy the V1 personal-key flow into public V2. The [provider's clarification](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759?page=2) says the latest scopes apply to all tokens for an athlete and app. Warn before reducing a grant and test on both devices.
+The [API terms](https://www.intervals.icu/api-terms/) require OAuth or an approved alternative for multi-user applications. They also cover registration, disclosure, revocation, source restrictions and onward processing. TrainLog accepts personal keys only on local files or loopback. The [provider's clarification](https://forum.intervals.icu/t/intervals-icu-oauth-support/2759?page=2) says the latest scopes apply to all tokens for an athlete and app. Warn before reducing a grant and test on both devices.
 
 Browsers commonly assign [opaque origins to local files](https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy#file_origins). Multiple unrelated contexts may serialize as `null`. [MDN explains why trusting that origin is unsafe](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Origin). A working local HTML shell says little about callback registration, script loading, storage or authenticated requests.
 
 ### Public checks performed
 
-Unauthenticated HTTP OPTIONS probes used synthetic origins `https://trainlog.example.org` and `null`. These were requests for headers only. No user account was read. The observations are a diagnostic snapshot, not an API guarantee.
+Unauthenticated HTTP OPTIONS probes used synthetic origins `https://trainlog.example.org` and `null`. A later activities check used `null` and `http://127.0.0.1:8765`. These were requests for headers only. No user account was read. The observations are a diagnostic snapshot, not an API guarantee.
 
 | Requested operation under https://intervals.icu | Requested headers | Observed on both probes |
 |---|---|---|
 | POST `/api/oauth/token` | content-type | 200, no Access-Control-Allow-Origin observed |
 | GET `/api/v1/athlete/0/events` | authorization | 200, supplied origin echoed, requested method and header advertised |
 | PUT `/api/v1/athlete/0/events/1` | authorization, content-type | 200, supplied origin echoed, requested method and headers advertised |
+| GET `/api/v1/athlete/0/activities` | authorization | 200 for local file and loopback origins. Each origin was echoed and GET and authorization were advertised. |
 
 A [form-encoded request may avoid preflight](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#simple_requests). The actual response must still be readable by the browser. Neither token failure nor token success follows from these OPTIONS responses. Do not weaken browser security to make a test pass.
 
 ### A1. Prove the hosted control first
 
-1. Register an isolated test public client. Declare exact HTTPS callbacks for preview and the static Docker host, plus a registered development loopback path. Keep production credentials and grants separate from tests. Use the real Pages subpath where applicable. Process OAuth on a static callback route before restoring the typed hash route.
+1. TrainLog public client `2747` was registered with PKCE and callbacks `http://localhost:5173/`, `http://127.0.0.1:8764/` and `https://vip32.github.io/TrainLog/`. Confirm approval and the exact callback before a live test. Keep CI on intercepted providers. Test the Pages subpath before deployment. Avoid sharing a loopback origin with a running V1 instance.
 2. Start from a clean browser. Generate a fresh verifier, S256 challenge and unpredictable state per attempt. Bind the response to the initiating browser, origin, redirect and short-lived session. Avoid persisting athlete data in session-only mode. Validate state, reject mismatched or replayed callbacks and remove transient URL material immediately.
 3. Exchange the code directly from the browser using the documented public-client form. Verify that the response is readable, identity resolves, returned permissions are enforced and one authorized read succeeds. Record sanitized status and CORS outcomes. No client secret, API proxy, user key or credentials in built files.
 4. Exercise cancel, wrong state, denied scopes, expired code, reload and a second attempt. Verify sign-out, optional remembered sessions, app-wide disconnection and scope changes between two independent profiles. Distinguish stale access from a temporary outage.
@@ -46,14 +47,14 @@ A [form-encoded request may avoid preflight](https://developer.mozilla.org/en-US
 | Target | Required exercise | Result |
 |---|---|---|
 | Pages over HTTPS | Desktop Chromium, Firefox, mobile Safari and Android Chrome. Test hash routes, subpath callbacks and installed mode where supported. | Pending |
-| Docker static deployment | HTTPS on phone and PC, registered loopback for local development. Use only static hosting. | Pending |
-| Extracted file archive | Open index.html directly in desktop Chromium, Firefox and Safari where available. Move the folder, use a path containing spaces, then repeat from a clean profile. | Pending |
+| Docker static deployment | Serve the same files as Pages. Exercise key access on private loopback and OAuth at registered callbacks. | Live verification pending |
+| Standalone HTML | Open TrainLog.html directly on desktop, move the folder and retry from a clean profile. Test storage denial and reload. | Synthetic shell passed. Verify live key reads and storage behavior per browser. |
 
-Build an archive with relative assets and a file-compatible entry point. Check startup without service workers, module fetching assumptions or a running server. Test whether a permitted registered redirect can securely return control and bind the verifier to the initiating file in arbitrary install locations. A fixed path on one developer machine is insufficient. Verify sign-in, authorized fetch, navigation, cache availability, logout and failed callback behavior. Document observed differences by browser. An HTTPS callback that simply opens the hosted app counts only as hosted success.
+The local key flow needs no redirect. The unsuccessful HTTPS-to-file probe remains historical evidence. Exercise a successful read, manual refresh, invalid key, opt-in persistence, denied storage and disconnect. Verify that local key access remains available after OAuth approval. Check switching methods on a registered loopback host and rejecting keys on shared hosts. Test with synthetic records in CI. A live test must use a key entered locally by the owner.
 
 **Pass** when repeatable evidence covers the complete supported flow for each target without secrets, untrusted message relays or weakened browser protections. Record unsupported browser capabilities separately.
 
-**If blocked**, isolate the failure to startup, registration, callback, token response, API access or storage. Continue independent hosted work and keep Q32 open. Escalate unsupported redirects or CORS to the provider. A static loopback launcher or handoff to the hosted app would change the direct-file promise and requires an explicit product decision. No API-key fallback or backend is authorized.
+**If blocked**, identify startup, registration, callback, token response, API access or storage failures separately. Continue work on unaffected targets. Keep personal keys off shared hosts and avoid any callback relay or backend.
 
 ## Gate B. Shared configuration
 

@@ -1,0 +1,27 @@
+name: TrainLog V2
+on:
+  push:
+    paths: ['v2/**', '.github/workflows/trainlog-v2.yml']
+  pull_request:
+    paths: ['v2/**', '.github/workflows/trainlog-v2.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.14.0'
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox
+      - run: npm run check

@@ -4,7 +4,7 @@ TrainLog is an independent browser application maintained by [vip32](https://git
 
 ## What TrainLog uses
 
-TrainLog runs in your browser and communicates directly with [Intervals.icu](https://intervals.icu/). There is no TrainLog account database or training-data server. The V2 preview currently runs on sample data. The following describes the connected application and the OAuth integration being developed.
+TrainLog runs in your browser and communicates directly with [Intervals.icu](https://intervals.icu/). There is no TrainLog account database or training-data server. V2 reads weekly activities. When you open a local file or run TrainLog on localhost, you can enter your own API key. Shared hosts accept OAuth only, once enabled. The following also covers the existing V1 application.
 
 - **Account and sport settings** identify the connected athlete and supply thresholds, zones and units for analysis.
 - **Activities** provide dates, names, durations, distances, elevation, training load and available sensor measurements such as power, pace and heart rate. Historical sync can include detailed sensor streams.
@@ -15,7 +15,7 @@ For OAuth, you choose which requested permissions to grant on Intervals.icu. Fea
 
 ## Storage and sharing
 
-The connected application uses browser storage on your device for preferences, cached training data and connection information. The personal V1 build stores its API key in browser local storage. The V2 OAuth design keeps credentials and personal data temporary unless you choose to remember a trusted device. Anyone with access to your browser profile may be able to read saved information.
+The connected application uses browser storage on your device for preferences, cached training data and connection information. V1 stores its API key in browser local storage. V2 keeps your API key in memory unless you select Remember this device. That choice saves the verified key unencrypted in local storage. OAuth access tokens stay in memory and sign-in temporarily uses session storage. V2 currently keeps weekly activity results in memory for either method. Anyone with access to your browser profile may be able to read saved information.
 
 Saved browser data may remain until you clear it, disconnect or the browser evicts it. Each browser has a separate cache. TrainLog does not sell your training data, send it to advertisers, use it for AI model training or send it to an AI service. There is no automatic analytics or diagnostic reporting.
 
@@ -23,7 +23,7 @@ The static website host may receive ordinary web requests, including your IP add
 
 ## Your controls and contact
 
-- Revoke OAuth access in [Intervals.icu Settings → Apps](https://intervals.icu/settings/apps). For a personal V1 key, revoke or regenerate it in Intervals.icu developer settings.
+- Revoke OAuth access in [Intervals.icu Settings → Apps](https://intervals.icu/settings/apps). For a personal API key, revoke or regenerate it in Intervals.icu developer settings.
 - Disconnect TrainLog and clear the site’s browser data on each device to remove local copies. Revocation cannot instantly erase offline caches. Delete any downloaded CSV files separately.
 - Clearing a browser leaves your original activities and saved calendar changes in Intervals.icu. Use your account there to review, correct or delete those records.
 

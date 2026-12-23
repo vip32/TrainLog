@@ -1,6 +1,6 @@
 # TrainLog V2 architecture specification
 
-**Status** · Accepted product and architecture decisions, Q1–Q106. Implementation is planned.
+**Status** · Accepted decisions Q1–Q106 with a single TrainLog application and two sign-in methods. The Phase 1 foundation and first connected read are implemented. Live verification remains open.
 
 **Companion documents** · [Phased implementation plan](implementation-plan.md) · [Feasibility checks and evidence](feasibility.md) · [Running V1](../../README.md)
 
@@ -24,7 +24,26 @@ PC browser / phone browser / installed PWA
 
 All application logic runs in the browser. The static host distributes assets. It sees no training API requests by design. The domain depends on typed training concepts and explicit inputs such as dates and thresholds. Only infrastructure understands network payloads, authentication, browser storage or service workers. Application services own orchestration and decide when to fetch, recompute or request approval.
 
-**Two release risks remain open.** Direct-file sign-in needs a real registered browser test. The shared configuration note needs a complete two-device recovery and concurrency test. [Gate A and Gate B](feasibility.md) define the evidence needed. A successful hosted build alone closes neither risk.
+## Authentication
+
+TrainLog ships one application. The same `src/app/main.tsx` entry, weekly dashboard, data adapters and settings serve every deployment. One `npm run build` produces `dist/` for GitHub Pages or a static server and a self-contained `dist/TrainLog.html` made with the same JavaScript and styles. The test preview and simulated provider stay outside the release. This amendment refines Q11, Q32 and Q68–Q74 without changing the decision IDs.
+
+The sign-in screen derives available methods from the current origin, exact registered callback and provider approval. Enabling OAuth leaves local API-key access intact. Browser preferences, query parameters and failed authorization cannot enable additional methods.
+
+| Where TrainLog runs | While approval is pending | After OAuth is enabled |
+|---|---|---|
+| Local HTML file or private loopback server without a registered callback | Personal API key | Personal API key |
+| Registered loopback address in a top-level window | Personal API key | OAuth or personal API key |
+| GitHub Pages at its registered callback | Download for local use | OAuth only |
+| Other shared origins or embedded frames | No sign-in | No sign-in until the host is registered and the app is opened in its own tab |
+
+The local key form is for the owner's own data. Restrict key entry, restoration and use to top-level local files and loopback. Shared deployments follow the [API terms](https://www.intervals.icu/api-terms/). OAuth uses a public client with authorization code and S256 PKCE. Validate state, callback, expiry, issuer and scope. Process any callback before restoring a key. On failure, return to sign-in without opening a different session. Switching methods requires disconnecting the active session.
+
+The browser calls the same HTTPS REST endpoints with either method. The infrastructure layer supplies Basic authentication for the personal key or a bearer token for OAuth. Features receive a connection that can load a week and disconnect. They never receive authorization headers. Effective access intersects provider permissions, implemented operations and athlete choices. A personal key may grant broader access than the app uses. The current connected view only reads activities. All future writes must follow the same validation, preview, approval and read-back rules.
+
+Credentials are temporary by default. TrainLog can save a verified key in unencrypted local storage with explicit device consent. Never import V1 keys, sync credentials between devices or embed them in a build. OAuth tokens remain in memory during the initial rollout. Sign in separately on each device. Resolve stable athlete identity before enabling persistent training caches. Disconnect clears the local connection. Revoke a grant or regenerate a key separately at the provider.
+
+[Gate A](feasibility.md#gate-a-standalone-html-and-oauth) verifies each sign-in method and deployment. Local read-only work can proceed while approval is pending. [Gate B](feasibility.md#gate-b-shared-configuration) still blocks shared configuration writes for both methods.
 
 ## Decision register
 
@@ -49,7 +68,7 @@ All application logic runs in the browser. The static host distributes assets. I
 | Q8 | C | Use one query interface for cached summaries and on-demand expensive details such as streams. Make unavailable offline ranges explicit. | P2 |
 | Q9 | B | One primary source with optional supplementary sources. Only the primary owns shared athlete state. | P2, P3 |
 | Q10 | A | Offline use covers previously synchronized views. Saving requires connectivity. Never queue offline edits. | P2, P7 |
-| Q11 | B | Offer an explicit Remember this device choice, with OAuth sign-in. | P2 |
+| Q11 | B | Offer OAuth on approved registered addresses and personal keys for local use in one application. Remember this device requires explicit consent. | P2 |
 | Q12 | B | Establish a V2 foundation alongside V1. Migrate and verify features individually. | P1–P8 |
 
 ### 3. Identity and data
@@ -80,7 +99,7 @@ All application logic runs in the browser. The static host distributes assets. I
 | Q29 | D | Adopt a library for standard charts and keep custom SVG for specialist views. Evaluate Apache ECharts before choosing the standard implementation. | P4 |
 | Q30 | C | Maintain unit, integration, component, end-to-end and visual regression coverage. | P1, P8 |
 | Q31 | B | Prefer established infrastructure and UI dependencies. Keep training-specific rules under project control. | P1 |
-| Q32 | C | Support GitHub Pages, static Docker hosting and a downloadable archive opened directly via local HTML. Verify the last target independently under Gate A. | P1, P8 |
+| Q32 | C | Use one build for Pages, static Docker and the downloadable HTML file. Test each supported target separately. | P1, P8 |
 
 ### 5. Analysis
 
@@ -136,13 +155,13 @@ All application logic runs in the browser. The static host distributes assets. I
 
 | ID | Choice | Decision and consequence | Delivery |
 |---|---|---|---|
-| Q68 | C | Offer Analytics only, Training management and Custom permission profiles. Request extra access when needed. | P2 |
+| Q68 | C | Offer Analytics only, Training management and Custom profiles. Request OAuth scopes as needed. Enforce operation limits for local key connections even when the key grants wider access. | P2 |
 | Q69 | C | Make restricted features discoverable, explain missing access and provide an authorization action while keeping permitted reads usable. | P2, P4 |
 | Q70 | C | Explicit consent can retain both authentication and a reconstructable cache on a trusted device. Explain exposure and provide removal controls. | P2 |
-| Q71 | C | Distinguish device-only sign-out and local purge from app-wide provider disconnection and revocation. An offline device learns of revocation upon reconnecting. | P2 |
+| Q71 | C | Distinguish device-only sign-out and purge from revoking OAuth access or regenerating a personal key at the provider. An offline device learns of revocation upon reconnecting. | P2 |
 | Q72 | C | Re-read the remote record and merge only the fields explicitly changed. Preserve unrelated edits and unknown compatible fields. | P1, P2, P7 |
 | Q73 | C | Allow clearly labelled session-only experiments for unsupported settings. Block durable features that lack remote persistence. | P2, P4 |
-| Q74 | C | Register the public deployment centrally. Allow self-hosters to configure a public client and their registered callback. Never embed a client secret. | P1, P8 |
+| Q74 | C | Register TrainLog centrally. Shared deployments need a registered public client and callback. Keep personal key use local to the owner. Never embed a client secret. | P1, P8 |
 | Q75 | C | No automatic telemetry. Let the athlete inspect and export a sanitized diagnostic report on demand. | P4, P8 |
 | Q76 | C | Require separate disclosure and opt-in per external integration, including map tiles and weather. | P4, F2 |
 | Q77 | C | Allow future browser-local models and external providers with browser-safe delegated authorization behind one AI interface. No provider selected. | F2 |
@@ -198,7 +217,7 @@ All application logic runs in the browser. The static host distributes assets. I
 | Shared preferences | Supported native fields plus one configuration note | Includes enabled sports, layout, display defaults, training model, period, week start, refresh and comparison window. Defaults fill missing values. |
 | Current selection | Typed URL and temporary component state | Restore navigation on reload. Saved defaults apply when a URL omits a selection. Keep private text and authentication material out of navigation. |
 | Cache policy, installed shell, sync progress | Device operational state | Safe to discard. Minimal retains 90 days, Balanced all summaries progressively plus recent streams, Complete all authorized history and available streams, Custom explicit limits. |
-| OAuth and permissions | Provider grant, bounded device session | Sign-in per browser. Remembered credentials are a separate trust decision. No credentials in the cache of app assets, notes, exports, logs or URLs maintained by the app. |
+| Authentication and permissions | Provider grant or personal key, bounded device session | Sign-in per browser. Remembered credentials are a separate trust decision. No credentials in the cache of app assets, notes, exports, logs or URLs maintained by the app. |
 | Calculations, experiments, drafts and chat | Reproducible or temporary | Recompute results. Keep unapproved work in memory. Guard navigation and updates while an edit is open. |
 
 The browser can only recover information still available from authorized providers. It cannot promise permanent archival storage, cross-device continuity of unsaved drafts or immediate remote erasure on an offline device.
@@ -236,7 +255,7 @@ For multi-record saves report verified, failed, unattempted and uncertain operat
 
 ### Compatibility with V1
 
-Retain Overview, Activities, Fitness, Season, Insights and Planning including their existing chart interactions, sorting, units, themes and activity detail access. Keep provider branding confined to connection and required disclosure surfaces. Existing phase and zone annotations need explicit readers. V1 personal keys and browser-specific identifiers have no role in public V2 authentication. A new V2 cache is acceptable at initial migration. Q83 governs subsequent V2 cache upgrades.
+Retain Overview, Activities, Fitness, Season, Insights and Planning including their existing chart interactions, sorting, units, themes and activity detail access. Keep provider branding confined to connection and required disclosure surfaces. Existing phase and zone annotations need explicit readers. V1 personal keys and browser-specific identifiers have no role in V2 authentication. A new V2 cache is acceptable at initial migration. Q83 governs subsequent V2 cache upgrades.
 
 ### Change control
 

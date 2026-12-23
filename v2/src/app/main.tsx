@@ -1,0 +1,190 @@
+import { useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import type { Connection } from "../application/connection";
+import { ConnectedWeek } from "../features/ConnectedWeek";
+import { Header } from "../features/TrainingWeek";
+import { connection } from "../infrastructure/connection";
+import { allowsLocalKey, LocalKey } from "../infrastructure/localKey";
+import { PublicClient } from "../infrastructure/oauth";
+import "./style.css";
+
+declare const __OAUTH_ENABLED__: boolean;
+const redirect = location.origin + location.pathname;
+const registered = [
+  "http://localhost:5173/",
+  "http://127.0.0.1:8764/",
+  "https://vip32.github.io/TrainLog/",
+].includes(redirect);
+const oauth =
+  __OAUTH_ENABLED__ && registered && window.top === window.self
+    ? new PublicClient("https://intervals.icu", "2747", redirect)
+    : null;
+const key = allowsLocalKey() ? new LocalKey() : null;
+const keySession = key && connection(key, () => key.verified());
+const oauthSession = oauth && connection(oauth);
+
+function TrainLog({ initial, error }: { initial: Connection | null; error: string }) {
+  const [session, setSession] = useState(initial);
+  const [message, setMessage] = useState(error);
+  const [starting, setStarting] = useState(false);
+  const exit = useCallback(
+    (expired: boolean, clearFailed: boolean) => {
+      setSession(null);
+      setMessage(
+        clearFailed
+          ? "Clear this site’s browser data to finish disconnecting."
+          : expired
+            ? session === keySession
+              ? "Access denied. Check your API key and try again."
+              : "Your access has expired. Sign in again."
+            : "",
+      );
+    },
+    [session],
+  );
+  useEffect(() => {
+    if (key && session === keySession) return key.watch(() => exit(false, false));
+  }, [exit, session]);
+
+  return (
+    <>
+      <Header label="Read only" />
+      {session ? (
+        <ConnectedWeek session={session} onExit={exit} />
+      ) : (
+        <main className="wrap">
+          <section className="connect">
+            <p className="kicker">Weekly overview</p>
+            <h1>Connect your training</h1>
+            {oauth && (
+              <>
+                <p>
+                  Sign in to read your weekly activities. Reload or disconnect to end this session.
+                </p>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={starting}
+                  onClick={async () => {
+                    setStarting(true);
+                    setMessage("");
+                    try {
+                      await oauth.start();
+                    } catch {
+                      setStarting(false);
+                      setMessage("Sign-in could not start. Allow session storage and try again.");
+                    }
+                  }}
+                >
+                  Connect with Intervals.icu
+                </button>
+                <a
+                  href="https://github.com/vip32/TrainLog/blob/main/PRIVACY.md"
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Privacy policy
+                </a>
+              </>
+            )}
+            {key && (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (starting) return;
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  form.reset();
+                  try {
+                    key.begin(String(data.get("credential") ?? ""), data.has("remember"));
+                    setMessage("");
+                    setSession(keySession);
+                  } catch {
+                    setMessage("Enter a valid API key.");
+                  }
+                }}
+              >
+                <p>
+                  {oauth
+                    ? "Or use your own API key on this computer."
+                    : "Use your own Intervals.icu key to view your weekly activities."}
+                </p>
+                <label htmlFor="credential">API key</label>
+                <input
+                  id="credential"
+                  name="credential"
+                  type="password"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  disabled={starting}
+                />
+                <label className="remember">
+                  <input name="remember" type="checkbox" disabled={starting} /> Remember this device
+                </label>
+                <p className="hint">
+                  Leave unchecked to forget the key on reload. If selected, the verified key is
+                  stored unencrypted in this browser. Only use a trusted device.
+                </p>
+                <button type="submit" className="primary" disabled={starting}>
+                  Connect
+                </button>
+                <a href="https://intervals.icu/settings" target="_blank" rel="noreferrer">
+                  Find your key in Developer Settings ↗
+                </a>
+              </form>
+            )}
+            {!key &&
+              !oauth &&
+              (window.top !== window.self ? (
+                <p>Open TrainLog in its own tab to sign in.</p>
+              ) : (
+                <>
+                  <p>
+                    {__OAUTH_ENABLED__
+                      ? "Open the registered application address to sign in."
+                      : "Online sign-in will be available after OAuth approval."}
+                  </p>
+                  <p>
+                    For personal use, download TrainLog and open the HTML file on your computer. You
+                    can connect with your own API key there.
+                  </p>
+                  <a href="./TrainLog.html" download="TrainLog.html">
+                    Download TrainLog for local use
+                  </a>
+                </>
+              ))}
+            {message && <p role="alert">{message}</p>}
+          </section>
+        </main>
+      )}
+    </>
+  );
+}
+
+async function start() {
+  const root = document.getElementById("root");
+  if (!root) throw Error("Missing root");
+  const query = new URLSearchParams(location.search);
+  let initial: Connection | null = null;
+  let error = "";
+  // A callback always belongs to OAuth. Never restore an unrelated key after a failed exchange.
+  if (query.has("code") || query.has("error") || query.has("state")) {
+    if (oauth) {
+      try {
+        await oauth.finish();
+        initial = oauthSession;
+      } catch {
+        error = "Sign-in failed or permission was declined. Please try again.";
+      }
+    } else {
+      history.replaceState(null, "", location.pathname);
+      error = "Sign-in is unavailable at this address.";
+    }
+  } else if (key?.restore()) {
+    initial = keySession;
+  }
+  createRoot(root).render(<TrainLog initial={initial} error={error} />);
+}
+start();

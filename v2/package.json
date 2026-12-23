@@ -1,0 +1,36 @@
+{
+  "name": "trainlog-v2",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "dev": "vite --host localhost --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "build:lab": "vite build --mode lab",
+    "build:fixtures": "vite build --mode lab && vite build --mode preview-test && vite build --mode auth-test",
+    "format": "biome check --write src tests scripts vite.config.ts",
+    "lint": "biome ci src tests scripts vite.config.ts",
+    "check:layers": "node scripts/boundaries.mjs",
+    "test": "tsx --test tests/*.test.ts",
+    "test:browser": "node tests/browser.mjs && node tests/authentication.mjs",
+    "check": "npm run lint && npm run check:layers && npm run test && npm run build && npm run build:fixtures && npm run test:browser"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "playwright": "1.66.1",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "8.4.5"
+  }
+}
