@@ -64,10 +64,13 @@ function check(files) {
           const allowed =
             layer === "infrastructure"
               ? ["zod", "dexie"]
-              : ["app", "features", "ui"].includes(layer)
-                ? ["react", "react-dom"]
-                : [];
-          if (!allowed.includes(id.split("/")[0])) throw Error(`Forbidden package ${name} → ${id}`);
+              : layer === "app"
+                ? ["react", "react-dom", "@tanstack/react-router"]
+                : ["features", "ui"].includes(layer)
+                  ? ["react", "react-dom"]
+                  : [];
+          const pkg = id.startsWith("@") ? id.split("/").slice(0, 2).join("/") : id.split("/")[0];
+          if (!allowed.includes(pkg)) throw Error(`Forbidden package ${name} → ${id}`);
         }
       }
       ts.forEachChild(node, visit);

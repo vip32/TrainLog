@@ -113,6 +113,8 @@ async function setup(browser, folder, base, profile) {
           start_date_local: `${day}T08:30:00`,
           icu_training_load: 47,
         };
+        if (mock.range && day <= "2026-12-21" && url.searchParams.get("newest") >= "2026-12-23")
+          return mock.range(route, headers, { ...ride, start_date_local: "2026-12-21T08:30:00" });
         if (mock.respond && day === "2026-12-21") return mock.respond(route, headers, ride);
         return route.fulfill({
           headers,
@@ -327,6 +329,112 @@ async function keySignIn(browser, base, folder = "dist") {
   await page.context().close();
 }
 
+async function dashboard(browser) {
+  const { page, mock } = await setup(browser, enabled, hosted);
+  mock.method = "oauth";
+  mock.range = (route, headers, ride) =>
+    route.fulfill({
+      headers,
+      json: [
+        {
+          ...ride,
+          distance: 32640,
+          icu_zone_times: [
+            { id: "Z2", secs: 2100 },
+            { id: "SS", secs: 120 },
+          ],
+          icu_hr_zone_times: [1050, 1050, 2100],
+        },
+        {
+          ...ride,
+          id: "run",
+          name: "River trail",
+          type: "TrailRun",
+          distance: 5400,
+          moving_time: 1800,
+          icu_training_load: 21,
+          start_date_local: "2026-12-22T13:00:00",
+        },
+        {
+          ...ride,
+          id: "other",
+          name: "Pool session",
+          type: "Swim",
+          moving_time: 600,
+          icu_training_load: 9,
+          start_date_local: "2026-12-23T09:00:00",
+        },
+      ],
+    });
+  const link = (name) => page.getByRole("link", { name, exact: true }).click();
+  const choose = (label, value) =>
+    page.getByRole("combobox", { name: label, exact: true }).selectOption(value);
+  const fits = async () =>
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByLabel("Remember me on this device").check();
+  await click(page, "Connect with Intervals.icu");
+  await loaded(page);
+  const totals = () => page.locator("dd").allTextContents();
+  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  await page.getByText("50.0%", { exact: true }).waitFor();
+  await choose("Sport", "Cycling");
+  await page.getByText(/All-sport load 77/).waitFor();
+  await page.getByText("River trail").waitFor({ state: "hidden" });
+  assert.deepEqual(await totals(), ["1h 10m", "1", "47"]);
+  await choose("Sport", "Running");
+  await page.getByText("River trail").waitFor();
+  assert.deepEqual(await totals(), ["30m", "1", "21"]);
+  await link("Activities");
+  await page.getByRole("heading", { level: 1, name: "Activities" }).waitFor();
+  await page.reload();
+  await page.getByText("River trail").waitFor();
+  assert.equal(await page.getByLabel("Sport").inputValue(), "Running");
+  await link("Settings");
+  await choose("Theme", "Ocean");
+  await choose("Appearance", "Dark");
+  await choose("Sport", "All");
+  await link("Overview");
+  await loaded(page);
+  const snap = async (name) => {
+    await fits();
+    if (browser.browserType().name() === "chromium")
+      await page.screenshot({ path: `test-results/dashboard-${name}.png`, fullPage: true });
+  };
+  await snap("desktop");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await snap("phone");
+  await link("Settings");
+  await choose("First day of week", "0");
+  await choose("Reporting period", "biweekly");
+  await page.getByRole("button", { name: "This fortnight" }).waitFor();
+  await fits();
+  await link("Overview");
+  await page.locator(".bars li").nth(13).waitFor();
+  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  await choose("Reporting period", "monthly");
+  await page.locator(".bars li").nth(30).waitFor();
+  assert.deepEqual(await totals(), ["1h 50m", "3", "77"]);
+  const slider = page.getByRole("slider", { name: "Inspect daily duration" });
+  assert.match(await slider.getAttribute("aria-valuetext"), /23 Dec · 10m/);
+  await snap("monthly");
+  await slider.press("End");
+  assert.match(await slider.getAttribute("aria-valuetext"), /31 Dec/);
+  await fits();
+  await page.goBack();
+  await page.getByRole("button", { name: "This fortnight" }).waitFor();
+  await page.reload();
+  await page.locator(".bars li").nth(13).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "Ocean");
+  assert.equal(await page.locator("html").getAttribute("data-appearance"), "Dark");
+  assert.ok(page.url().includes("first=0"));
+  await page.goto(`${hosted}#/?first=8&date=2026-02-31&sport=invalid&period=other`);
+  await page.getByRole("heading", { name: "Training week" }).waitFor();
+  assert.equal(await page.getByLabel("Sport").inputValue(), "All");
+  await loaded(page);
+  await page.context().close();
+  console.log("Dashboard passed sport filters, periods, navigation, reload and mobile layout");
+}
+
 async function hosting(browser, folder) {
   const { page, mock } = await setup(browser, folder, hosted);
   await page.evaluate((slot) => localStorage.setItem(slot, "synthetic"), personalSlot);
@@ -485,7 +593,7 @@ async function recentHistory(browser) {
   await click(page, "Previous week");
   await page.getByText(/No activities/).waitFor();
   assert.equal(mock.reads.length, 2);
-  await page.getByRole("combobox").selectOption("1");
+  await page.getByLabel("Auto-refresh").selectOption("1");
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await page.getByRole("button", { name: "Refresh", exact: true, disabled: false }).waitFor();
   await click(page, "Disconnect");
@@ -783,6 +891,7 @@ for (const engine of [chromium, firefox]) {
   await rememberedOAuth(engine);
   const browser = await engine.launch();
   try {
+    await dashboard(browser);
     await allHistory(browser, true);
     await allHistory(browser);
     await recovery(browser);

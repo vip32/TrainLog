@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CalendarWeek } from "../domain/calendarWeek";
+import { classifySport } from "../domain/training";
 import type { Activity } from "../domain/week";
 
 export const readScopes = ["ACTIVITY", "WELLNESS", "CALENDAR", "SETTINGS"] as const;
@@ -162,15 +163,6 @@ export const row = z.object({
   icu_training_load: z.number().nonnegative().nullish(),
   ...metrics.shape,
 });
-const cycling = new Set([
-  "Ride",
-  "VirtualRide",
-  "GravelRide",
-  "MountainBikeRide",
-  "TrackRide",
-  "Cyclocross",
-]);
-const running = new Set(["Run", "TrailRun", "VirtualRun"]);
 
 export const summarySchema = z.object({
   id: z.string().min(1),
@@ -219,7 +211,7 @@ export function normalizeRange(input: unknown, range: Range) {
       start: raw.start_date_local,
       type: a.type,
       metrics: metrics.parse(a),
-      sport: cycling.has(a.type) ? "Cycling" : running.has(a.type) ? "Running" : "Other",
+      sport: classifySport(a.type).sport,
       name: a.name?.trim() || a.type,
       minutes: a.moving_time / 60,
       load: a.icu_training_load ?? null,
@@ -232,7 +224,18 @@ export function normalizeRange(input: unknown, range: Range) {
 }
 export function toWeek(rows: Summary[], week: CalendarWeek): Activity[] {
   return rows
-    .map(({ date, ...detail }) => ({ ...detail, day: week.days.indexOf(date) }))
+    .map(({ date, id, name, sport, minutes, load, type, metrics }) => ({
+      id,
+      name,
+      sport,
+      minutes,
+      load,
+      day: week.days.indexOf(date),
+      discipline: type ? classifySport(type).discipline : undefined,
+      distanceMetres: metrics?.distance,
+      zones: metrics?.icu_ignore_power ? null : metrics?.icu_zone_times,
+      hrZones: metrics?.icu_ignore_hr ? null : metrics?.icu_hr_zone_times,
+    }))
     .filter((a) => a.day >= 0)
     .sort((a, b) => a.day - b.day || a.id.localeCompare(b.id));
 }

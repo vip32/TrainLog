@@ -2,19 +2,23 @@ export type Activity = {
   id: string;
   day: number;
   sport: "Cycling" | "Running" | "Other";
+  discipline?: string;
+  distanceMetres?: number | null;
+  zones?: readonly { id: string; secs: number }[] | null;
+  hrZones?: readonly (number | null)[] | null;
   name: string;
   minutes: number;
   load: number | null;
 };
-export function summarize(activities: readonly Activity[]) {
-  const days = Array<number>(7).fill(0);
+export function summarize(activities: readonly Activity[], length = 7) {
+  const days = Array<number>(length).fill(0);
   let load = 0,
     measured = 0;
   for (const a of activities) {
     if (
       !Number.isInteger(a.day) ||
       a.day < 0 ||
-      a.day > 6 ||
+      a.day >= length ||
       !Number.isFinite(a.minutes) ||
       a.minutes < 0
     )

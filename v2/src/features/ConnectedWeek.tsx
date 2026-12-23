@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection, Problem, Snapshot } from "../application/connection";
-import { weekReport } from "../application/week";
-import { calendarWeek } from "../domain/calendarWeek";
+import { appearances, themes, type View } from "../application/week";
+import { calendarWeek, offsetFor, period } from "../domain/calendarWeek";
+import { trainingReport } from "../domain/training";
 import { ActivityDetail, HistoryPanel } from "./HistoryPanel";
 import { TrainingWeek } from "./TrainingWeek";
 
@@ -25,17 +26,25 @@ function problemText(error: Problem) {
 export function ConnectedWeek({
   session,
   onExit,
+  page,
+  view,
+  update,
 }: {
   session: Connection;
+  page: "Overview" | "Activities" | "Settings";
+  view: View;
+  update: (patch: View) => void;
   onExit: (expired: boolean, clearFailed: boolean) => void;
 }) {
-  const [{ offset, week, force }, setRange] = useState(() => ({
-    offset: 0,
-    week: calendarWeek(),
-    force: false,
-  }));
-  const select = (value: number, refresh = false) =>
-    setRange({ offset: value, week: calendarWeek(value), force: refresh });
+  const { period: mode = "weekly", first = 1, sport = "All", date } = view;
+  const unit = mode === "monthly" ? "month" : mode === "biweekly" ? "fortnight" : "week";
+  const [clock, setClock] = useState(() => new Date());
+  const offset = date ? offsetFor(mode, first, date, clock) : 0;
+  const week = useMemo(() => period(mode, first, offset, clock), [mode, first, offset, clock]);
+  const [refreshId, refreshNow] = useState(0);
+  const lastRefresh = useRef(0);
+  const select = (value: number) =>
+    update({ date: value === 0 ? undefined : period(mode, first, value, clock).oldest });
   const [data, setData] = useState<(Snapshot & { start: string }) | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [background, setBackground] = useState("");
@@ -46,9 +55,21 @@ export function ConnectedWeek({
   const [expanded, setExpanded] = useState(false);
   const [usage, setUsage] = useState("");
   const [detail, setDetail] = useState("");
-  const active = data?.start === week.oldest ? data : null;
+  const rangeKey = `${week.oldest}/${week.newest}`;
+  const active = data?.start === rangeKey ? data : null;
+  const report = active ? trainingReport(active.activities, sport, week.days.length) : null;
+  const { theme = "Alpine", appearance = "System" } = view;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.appearance = appearance;
+    return () => {
+      delete root.dataset.theme;
+      delete root.dataset.appearance;
+    };
+  }, [theme, appearance]);
 
-  const focused = active?.activities.find((a) => a.id === detail);
+  const focused = report?.activities.find((a) => a.id === detail);
   useEffect(() => {
     if (!expanded || leaving || !active) return;
     let cancelled = false;
@@ -100,14 +121,14 @@ export function ConnectedWeek({
         toast = window.setTimeout(() => setChanged(false), 3000);
       }
       displayed = snapshot;
-      setData({ ...snapshot, start: week.oldest });
+      setData({ ...snapshot, start: rangeKey });
     };
     session.subscribe(week, signal, show);
     async function refresh(manual: boolean) {
       if (loading || signal.aborted || Date.now() < next) return;
-      const current = calendarWeek(offset);
+      const current = calendarWeek();
       if (current.today !== week.today) {
-        setRange({ offset, week: current, force: true });
+        setClock(new Date());
         return;
       }
       loading = true;
@@ -167,7 +188,8 @@ export function ConnectedWeek({
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", online);
     setChanged(false);
-    void refresh(force);
+    void refresh(refreshId !== lastRefresh.current);
+    lastRefresh.current = refreshId;
     return () => {
       controller.abort();
       window.clearTimeout(timer);
@@ -176,7 +198,7 @@ export function ConnectedWeek({
       document.removeEventListener("visibilitychange", visible);
       window.removeEventListener("online", online);
     };
-  }, [week, offset, session, exit, leaving, minutes, force]);
+  }, [week, rangeKey, offset, session, exit, leaving, minutes, refreshId]);
 
   if (leaving)
     return (
@@ -190,31 +212,89 @@ export function ConnectedWeek({
       <div className="week-heading">
         <div>
           <p className="kicker">{week.label}</p>
-          <h1>Training week</h1>
+          <h1>{page === "Overview" ? `Training ${unit}` : page}</h1>
         </div>
         <button type="button" className="subtle" onClick={() => void exit(false)}>
           Disconnect
         </button>
       </div>
+      {page === "Settings" && (
+        <section className="preferences">
+          <h2>Display and calendar</h2>
+          <p>
+            This link keeps your display and calendar choices. They don’t sync to other devices yet.
+          </p>
+          <div className="settings-grid">
+            <label>
+              Theme
+              <select
+                value={theme}
+                onChange={(e) => update({ theme: e.target.value as View["theme"] })}
+              >
+                {themes.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Appearance
+              <select
+                value={appearance}
+                onChange={(e) => update({ appearance: e.target.value as View["appearance"] })}
+              >
+                {appearances.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              First day of week
+              <select value={first} onChange={(e) => update({ first: Number(e.target.value) })}>
+                {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map(
+                  (day, i) => (
+                    <option value={i} key={day}>
+                      {day}
+                    </option>
+                  ),
+                )}
+              </select>
+            </label>
+          </div>
+        </section>
+      )}
       <div className="controls">
-        <button type="button" aria-label="Previous week" onClick={() => select(offset - 1)}>
+        <button
+          type="button"
+          aria-label={`Previous ${unit}`}
+          disabled={week.oldest <= "1900-01-01"}
+          onClick={() => select(offset - 1)}
+        >
           ←
         </button>
         <button type="button" onClick={() => select(0)} disabled={offset === 0}>
-          This week
+          This {unit}
         </button>
         <button
           type="button"
-          aria-label="Next week"
+          aria-label={`Next ${unit}`}
           onClick={() => select(offset + 1)}
           disabled={offset === 0}
         >
           →
         </button>
+        <select
+          aria-label="Reporting period"
+          value={mode}
+          onChange={(e) => update({ period: e.target.value as View["period"] })}
+        >
+          <option value="weekly">Weekly</option>
+          <option value="biweekly">Biweekly</option>
+          <option value="monthly">Monthly</option>
+        </select>
         <button
           type="button"
           title={stamp ? `Last successful refresh · ${stamp}` : undefined}
-          onClick={() => select(offset, true)}
+          onClick={() => refreshNow((id) => id + 1)}
           disabled={busy || (problem?.kind === "rate" && problem.retryAt > Date.now())}
         >
           Refresh
@@ -253,7 +333,13 @@ export function ConnectedWeek({
         </p>
       )}
       {data && (
-        <HistoryPanel session={session} history={session.history} exit={exit} select={select} />
+        <HistoryPanel
+          session={session}
+          history={session.history}
+          exit={exit}
+          unit={unit}
+          select={(date) => update({ date })}
+        />
       )}
       {active?.warning && <p role="status">{active.warning}</p>}
       {busy && !active && <p role="status">Loading activities…</p>}
@@ -265,14 +351,59 @@ export function ConnectedWeek({
           {problem.retryAt > 0 && `Retry at ${new Date(problem.retryAt).toLocaleTimeString()}.`}
         </p>
       )}
-      {active && (
+      {active && report && page !== "Settings" && (
         <>
           {active.skipped > 0 && (
             <p role="status">
               Incomplete data · {active.skipped} unavailable. Totals include usable activities only.
             </p>
           )}
-          <TrainingWeek report={weekReport(active.activities)} open={setDetail} />
+          {report.longDurations > 0 && (
+            <p role="status">
+              {report.longDurations}{" "}
+              {report.longDurations === 1 ? "activity exceeds" : "activities exceed"} 24 hours.
+              Check the original durations. Totals include them as recorded.
+            </p>
+          )}
+          <TrainingWeek
+            key={rangeKey}
+            report={report}
+            dates={week.days}
+            open={setDetail}
+            listOnly={page === "Activities"}
+          />
+          {page === "Overview" && (
+            <section className="coverage">
+              <h2>Training coverage</h2>
+              <p>
+                All-sport load <strong>{report.overallLoad ?? "—"}</strong> ·{" "}
+                {report.overallMeasured} of {active.activities.length} activities with load
+              </p>
+              {(
+                [
+                  ["Cycling power", report.power],
+                  ["Heart rate", report.heartRate],
+                ] as const
+              ).map(([label, series]) =>
+                series.coverage === null ? null : (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <meter min={0} max={100} value={series.coverage} aria-label={label} />
+                    <b>{series.coverage.toFixed(1)}%</b>
+                    <small>
+                      {series.easyPercent === null
+                        ? "No zone data"
+                        : `${series.easyPercent.toFixed(1)}% of measured time in Z1–Z2`}
+                    </small>
+                  </div>
+                ),
+              )}
+              <small>
+                Coverage compares recorded zone time with moving time. Power excludes overlapping
+                sweet spot time.
+              </small>
+            </section>
+          )}
           {focused && (
             <ActivityDetail
               key={focused.id + active.checkedAt}

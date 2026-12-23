@@ -200,10 +200,11 @@ async function recovery(browser) {
   let online = true,
     owner = "fixture",
     writes = 0,
-    allowed = true;
+    access = "full";
   const handler = async (req, url) => {
     if (!online) return { status: 503, body: "" };
-    if (!allowed) return { status: 403, body: "" };
+    if (access === "revoked" || (access === "read" && req.method() === "PUT"))
+      return { status: access === "revoked" ? 401 : 403, body: "" };
     if (url.pathname === "/fixture" && req.method() === "GET")
       return { json: { complete: true, notes: [{ id: 1, description, owner, protected: false }] } };
     if (url.pathname === "/fixture/1" && req.method() === "PUT") {
@@ -236,15 +237,36 @@ async function recovery(browser) {
   await a.click("#days");
   await wait(a, "Rejected");
   online = true;
-  allowed = false;
+  access = "read";
+  await b.click("#recover");
+  await wait(b, "21/monthly/true");
+  // A denied write may be ambiguous. Verify the unchanged snapshot before continuing.
+  await b.click("#reset");
+  await wait(b, "review");
+  await b.click("#recover");
+  await wait(b, "21/monthly/true");
+  access = "revoked";
   await b.click("#month");
   await wait(b, "Rejected");
-  allowed = true;
-  owner = "different";
   await c.click("#recover");
   await wait(c, "Rejected");
+  access = "full";
+  const original = description;
+  owner = "second";
+  description = original.replace("21", "56").replace("monthly", "biweekly");
+  await c.click("#recover");
+  await wait(c, "Rejected");
+  await c.click("#switch");
+  await wait(c, "second");
+  await c.click("#recover");
+  await wait(c, "56/biweekly/true");
+  await c.click("#switch");
+  await wait(c, "fixture");
   assert.equal(writes, 2);
   owner = "fixture";
+  description = original;
+  await c.click("#recover");
+  await wait(c, "21/monthly/true");
   await a.click("#recover");
   await wait(a, "21/monthly/true");
   await c.evaluate(() => {

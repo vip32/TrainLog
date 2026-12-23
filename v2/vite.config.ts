@@ -65,7 +65,11 @@ export default defineConfig(({ mode, command }) => {
             const js = bundle["app.js"],
               css = bundle["app.css"];
             if (js?.type !== "chunk" || css?.type !== "asset") throw Error("Missing local assets");
-            const script = js.code.replace(/<\/script/gi, "<\\/script").replaceAll("\r\n", "\n");
+            // HTML tokenization replaces literal NULs in router keys before CSP checks the hash.
+            const script = js.code
+              .replace(/<\/script/gi, "<\\/script")
+              .replaceAll("\0", "\\x00")
+              .replaceAll("\r\n", "\n");
             const hash = createHash("sha256").update(script).digest("base64");
             const styles =
               typeof css.source === "string" ? css.source : new TextDecoder().decode(css.source);

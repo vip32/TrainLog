@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Connection } from "../application/connection";
-import { ConnectedWeek } from "../features/ConnectedWeek";
 import { Header } from "../features/TrainingWeek";
 import { connection } from "../infrastructure/connection";
 import { allowsLocalKey, LocalKey } from "../infrastructure/localKey";
 import { PublicClient } from "../infrastructure/oauth";
+import { Dashboard } from "./routes";
 import "./style.css";
 
 declare const __OAUTH_ENABLED__: boolean;
@@ -61,9 +61,9 @@ function TrainLog({ initial, error }: { initial: Connection | null; error: strin
 
   return (
     <>
-      <Header label="Read only" />
+      {!session && <Header label="Read only" />}
       {session ? (
-        <ConnectedWeek session={session} onExit={exit} />
+        <Dashboard session={session} onExit={exit} />
       ) : (
         <main className="wrap">
           <section className="connect">

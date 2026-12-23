@@ -12,7 +12,11 @@ async function read() {
   if (!response.ok) throw Error("Read failed");
 }
 const calendar: Calendar = {
-  list: async () => (await fetch(`${issuer}/fixture`)).json(),
+  list: async () => {
+    const response = await fetch(`${issuer}/fixture`);
+    if (!response.ok) throw Error("Read denied");
+    return response.json();
+  },
   replace: async (id, description) => {
     const response = await fetch(`${issuer}/fixture/${id}`, { method: "PUT", body: description });
     if (!response.ok) throw Error("rejected");
@@ -43,10 +47,16 @@ on("#logout", async () => {
   await client.logout();
   return "Signed out";
 });
-on("#days", () => tryPatch(calendar, "fixture", { comparisonDays: 21 }));
-on("#month", () => tryPatch(calendar, "fixture", { period: "monthly" }));
+let account = "fixture";
+on("#switch", async () => {
+  account = account === "fixture" ? "second" : "fixture";
+  return account;
+});
+on("#days", () => tryPatch(calendar, account, { comparisonDays: 21 }));
+on("#reset", () => tryPatch(calendar, account, { comparisonDays: 42 }));
+on("#month", () => tryPatch(calendar, account, { period: "monthly" }));
 on("#recover", async () => {
-  const found = discover(await calendar.list(), "fixture")?.settings;
+  const found = discover(await calendar.list(), account)?.settings;
   return found ? [found.comparisonDays, found.period, found.future].join("/") : "Missing";
 });
 on("#pressure", async () => {

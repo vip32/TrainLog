@@ -1,6 +1,6 @@
 # TrainLog V2
 
-One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only weekly dashboard. [V1](../README.md) remains available separately during migration. Both sign-in methods support full-history synchronization. Calendar mutations remain disabled.
+One browser application serves local files, Docker and GitHub Pages. All sign-in methods use the same read-only dashboard. [V1](../README.md) remains available separately during migration. Both sign-in methods support full-history synchronization. Calendar mutations remain disabled.
 
 ## Build and run
 
@@ -34,7 +34,11 @@ Select **Cache training data on this device** alone to sign in again each time w
 
 To test both methods locally, set `TRAINLOG_OAUTH_APPROVED=true` in the environment before starting Vite or building. Use a registered callback such as `http://localhost:5173/` and disconnect before switching methods. The live account test checklist is in [Gate A](../docs/v2/feasibility.md#gate-a-standalone-html-and-oauth).
 
-The dashboard loads the current Monday–Sunday week first and checks recent history in the background. Navigate weeks or refresh manually. Choose 1, 5 or 10 minutes for automatic refresh. This setting lasts for the session until shared settings are available. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete week. Clearing browser data never deletes records at the provider.
+Overview starts on the current Monday–Sunday week. Choose a weekly, biweekly or monthly period, then switch between all sports, Cycling and Running. Activities opens the same period as a list. Settings includes week start, theme and appearance. The address retains these choices on reload. Shared preference writes remain disabled.
+
+Training coverage shows load across all sports alongside the filtered totals. Coverage compares recorded zone time to moving time. The Z1–Z2 share uses measured time only. Cycling power excludes overlapping sweet spot time. Use the slider under longer charts to inspect a day by touch or keyboard.
+
+TrainLog checks recent history in the background. Choose 1, 5 or 10 minutes for automatic refresh. This setting lasts for the session until shared settings are available. The status shows the last check and whether data is cached on the device or in this tab. A failed or partial refresh preserves the last complete result. Clearing browser data never deletes records at the provider.
 
 ## History sync
 
@@ -47,7 +51,7 @@ Sign in on the hosted app or connect with a personal key in the [local download]
 | Complete | All summaries, per-activity details, intervals and available power and heart rate streams |
 | Custom | Activities from a chosen year with optional details and streams |
 
-Every profile includes authorized wellness, calendar, season, sport, display settings and effort data. The local size estimate counts serialized training payloads and coverage records. It excludes browser overhead. Use **Go to week** to inspect past activities. Select an activity name to load details on demand. **Free space** clears details, streams and curves. **Disconnect** removes the local connection and cache. The history panel reports how many activities have a positive power or pace effort. Short curves with a declared axis keep missing trailing values as gaps. For remembered sessions, the app checks estimated storage pressure and removes reconstructable data when needed. It protects the recent 90 days and never changes remote records to reclaim space.
+Every profile includes authorized wellness, calendar, season, sport, display settings and effort data. The local size estimate counts serialized training payloads and coverage records. It excludes browser overhead. Use the date picker to inspect a past week, fortnight or month. Select an activity name to load details on demand. **Free space** clears details, streams and curves. **Disconnect** removes the local connection and cache. The history panel reports how many activities have a positive power or pace effort. Short curves with a declared axis keep missing trailing values as gaps. For remembered sessions, the app checks estimated storage pressure and removes reconstructable data when needed. It protects the recent 90 days and never changes remote records to reclaim space.
 
 A sync checks the activity index from the profile start (1900 for all history) through today. It retrieves calendar years newest first, including previously cached years with no remaining activities. Each complete year, its coverage, dependent invalidations and the checkpoint commit together. Restricted activities returned as empty placeholders are counted and skipped. Affected years retain unconfirmed records and stay marked incomplete. Other inconsistent activity ranges stop the job. Missing or inaccessible optional resources are listed separately. Calendar events extend through the next two calendar years and season markers through 2100.
 

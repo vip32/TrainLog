@@ -16,7 +16,8 @@ export function HistoryPanel({
   history,
   exit,
   select,
-}: { select: (offset: number) => void } & Props) {
+  unit,
+}: { select: (date: string) => void; unit: string } & Props) {
   const [expanded, setExpanded] = useState(false);
   const [progress, setProgress] = useState<Progress>();
   const [policy, setPolicy] = useState<Policy>({
@@ -151,18 +152,13 @@ export function HistoryPanel({
               </select>
             </label>
             <label>
-              Go to week{" "}
+              Go to {unit}{" "}
               <input
                 type="date"
                 min="1900-01-01"
                 max={current.today}
                 onChange={(e) => {
-                  if (e.target.value && e.target.validity.valid)
-                    select(
-                      Math.floor(
-                        (Date.parse(e.target.value) - Date.parse(current.oldest)) / 604800000,
-                      ),
-                    );
+                  if (e.target.value && e.target.validity.valid) select(e.target.value);
                 }}
               />
             </label>

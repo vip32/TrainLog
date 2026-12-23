@@ -4,6 +4,8 @@
 
 **Hosted verification, December 2026** · Client 2747 was approved. The GitHub Pages app completed OAuth and read the authorized account. The activity index count matched the independent provider count and 19 sampled weeks matched across all recorded years. The Complete import was paused during detail downloads. This was a separate, temporary session. In a subsequent remembered session Brave restored sign-in and the existing device cache across a process restart. A historical detail retained its original check time. This does not verify a complete archive, live revocation or the local-key targets.
 
+On 23 December the hosted Balanced sync completed all tasks and displayed positive power and pace curve counts. This check covered summary history and recent streams. It did not restart the earlier Complete import or independently verify every effort value.
+
 **Isolated verification** · On Chromium and Firefox, two independent profiles applied changes to different fields and a third recovered both from the synthetic service. Unknown compatible data survived. Connectivity loss, denied reads and wrong ownership stopped further writes. The concurrent unconditional PUT counterexample below still prevents live writes. Keep real calendars out of these fixtures.
 
 **Original outcome** · The synthetic dashboard and test harness ran locally. At the time of this experiment there was no registered test client. Calendar work was limited to synthetic records by request.
